@@ -83,6 +83,8 @@
 		<module>mugsun-starter-mybatis</module>
 		<module>mugsun-starter-lock</module>
 		<module>mugsun-starter-i18n</module>
+		<module>mugsun-starter-mq</module>
+		<module>mugsun-starter-tx</module>
 	</modules>
 
 	<!--

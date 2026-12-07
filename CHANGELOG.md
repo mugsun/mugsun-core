@@ -6,6 +6,15 @@
 
 ## [Unreleased]
 
+### 新增
+
+- 新增可选消息队列模块 `mugsun-starter-mq`（默认关闭，`mugsun.mq.enabled=true` 开启）
+  - 提供 `MqTemplate`、`MqMessage`、`@MqListener` 与 `MqTransport` 扩展点
+  - 内置本地分发与可选 Redis Stream 传输，可注册自定义 Bean 对接外部 MQ
+- 新增可选分布式事务模块 `mugsun-starter-tx`（默认关闭，`mugsun.tx.enabled=true` 开启）
+  - 提供 `@DistributedTx`、`TxTemplate`、`TxContext` 与 `TxCoordinator` 扩展点
+  - 内置本地协调器与 Apache Seata 反射适配，按需引入 Seata 即自动接管
+
 ## [0.3.0] - 2026-11-22
 
 基于 Spring Boot 4.1.3，和 `0.2.x` 不兼容；`0.2.x` 仍基于 Spring Boot 3.5。

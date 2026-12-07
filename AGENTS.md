@@ -12,6 +12,8 @@ mugsun 的基础库：BOM 加若干 starter，发布到 Maven Central。最新�
 | `mugsun-core-tool` | `com.mugsun.core.tool` | `api.R` / `api.ResultCode`，`exception.ServiceException` / `ForbiddenException`，`tree.TreeUtil` / `INode` |
 | `mugsun-starter-i18n` | `com.mugsun.core.i18n` | `message.I18n` / `MessageTranslator`，`source.MugsunMessageSource` / `MessageBundles` / `MessageProvider`，`locale.LocaleNegotiator`，`web.TranslateResponseAdvice` / `AcceptLanguageLocaleResolver` / `LocaleContextFilter`，`config.MugsunI18nAutoConfiguration` |
 | `mugsun-starter-lock` | `com.mugsun.core.lock` | `annotation.DistributedLock`，`template.LockTemplate` / `LockHandle`，`client.LockClient`（`RedisLockClient` / `LocalLockClient`），`exception.LockFailedException`，`config.MugsunLockAutoConfiguration` |
+| `mugsun-starter-mq` | `com.mugsun.core.mq` | `annotation.MqListener`，`message.MqMessage`，`template.MqTemplate`，`transport.MqTransport`（`LocalMqTransport` / `RedisStreamMqTransport`），`config.MugsunMqAutoConfiguration`（默认关闭） |
+| `mugsun-starter-tx` | `com.mugsun.core.tx` | `annotation.DistributedTx`，`context.TxContext`，`template.TxTemplate`，`coordinator.TxCoordinator`（`LocalTxCoordinator` / `SeataTxCoordinator`），`config.MugsunTxAutoConfiguration`（默认关闭） |
 | `mugsun-starter-mybatis` | `com.mugsun.core.mybatis` | `base.BaseEntity`，`web.DuplicateKeyExceptionHandler`，`config.MugsunMybatisWebAutoConfiguration` |
 | `mugsun-starter-web` | `com.mugsun.core.web` | `handler.GlobalExceptionHandler`，`crypto.*`，`excel.ExcelUtil`，`jackson.SafeNumberModule`，`config.MugsunWebAutoConfiguration` |
 

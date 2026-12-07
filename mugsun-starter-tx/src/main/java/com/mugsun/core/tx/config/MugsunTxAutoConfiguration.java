@@ -1,0 +1,59 @@
+package com.mugsun.core.tx.config;
+
+import com.mugsun.core.tx.aspect.DistributedTxAspect;
+import com.mugsun.core.tx.coordinator.LocalTxCoordinator;
+import com.mugsun.core.tx.coordinator.SeataTxCoordinator;
+import com.mugsun.core.tx.coordinator.TxCoordinator;
+import com.mugsun.core.tx.template.TxTemplate;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.BeanFactory;
+import org.springframework.beans.factory.config.ConfigurableBeanFactory;
+import org.springframework.boot.autoconfigure.AutoConfiguration;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.context.annotation.Bean;
+
+/**
+ * 分布式事务自动配置：默认关闭，配置 {@code mugsun.tx.enabled=true} 后启用。
+ */
+@AutoConfiguration
+@ConditionalOnProperty(prefix = "mugsun.tx", name = "enabled", havingValue = "true")
+@EnableConfigurationProperties(TxProperties.class)
+public class MugsunTxAutoConfiguration {
+
+	private static final Logger log = LoggerFactory.getLogger(MugsunTxAutoConfiguration.class);
+
+	@Bean
+	@ConditionalOnMissingBean
+	public TxCoordinator txCoordinator(TxProperties properties, BeanFactory beanFactory) {
+		TxProperties.Mode mode = properties.getMode();
+		if (mode == TxProperties.Mode.LOCAL) {
+			return new LocalTxCoordinator();
+		}
+		ClassLoader classLoader = beanFactory instanceof ConfigurableBeanFactory configurable
+			? configurable.getBeanClassLoader() : getClass().getClassLoader();
+		SeataTxCoordinator seata = SeataTxCoordinator.tryCreate(classLoader);
+		if (seata != null) {
+			return seata;
+		}
+		if (mode == TxProperties.Mode.SEATA) {
+			throw new IllegalStateException("mugsun.tx.mode=seata，但类路径中未找到 Seata GlobalTransactionContext");
+		}
+		log.warn("未检测到 Seata 客户端，分布式事务退回本地协调器（仅单库有效）；跨库事务请引入 Seata 或注册自定义 TxCoordinator");
+		return new LocalTxCoordinator();
+	}
+
+	@Bean
+	@ConditionalOnMissingBean
+	public TxTemplate txTemplate(TxCoordinator coordinator, TxProperties properties) {
+		return new TxTemplate(coordinator, properties.getDefaultTimeoutSeconds());
+	}
+
+	@Bean
+	@ConditionalOnMissingBean
+	public DistributedTxAspect distributedTxAspect(TxTemplate txTemplate, TxProperties properties) {
+		return new DistributedTxAspect(txTemplate, properties.getDefaultTimeoutSeconds());
+	}
+}

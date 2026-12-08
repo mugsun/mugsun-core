@@ -53,6 +53,16 @@
 				<artifactId>mugsun-starter-tx</artifactId>
 				<version>${mugsun.version}</version>
 			</dependency>
+			<dependency>
+				<groupId>com.mugsun</groupId>
+				<artifactId>mugsun-starter-xss</artifactId>
+				<version>${mugsun.version}</version>
+			</dependency>
+			<dependency>
+				<groupId>com.mugsun</groupId>
+				<artifactId>mugsun-starter-holidays</artifactId>
+				<version>${mugsun.version}</version>
+			</dependency>
 			<!-- 持久层：MyBatis-Flex。Spring Boot 4 用 boot4 这个包，它自己会带上下面的 mybatis-flex-spring-boot-starter，两个版本一起管 -->
 			<dependency>
 				<groupId>com.mybatis-flex</groupId>
@@ -210,6 +220,12 @@
 				<groupId>org.lionsoul</groupId>
 				<artifactId>ip2region</artifactId>
 				<version>${ip2region.version}</version>
+			</dependency>
+			<!-- HTML/XSS 净化：Jsoup（原生白名单配置，不修改第三方类） -->
+			<dependency>
+				<groupId>org.jsoup</groupId>
+				<artifactId>jsoup</artifactId>
+				<version>${jsoup.version}</version>
 			</dependency>
 		</dependencies>
 	</dependencyManagement>

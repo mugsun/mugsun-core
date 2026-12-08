@@ -1,1 +1,2 @@
 com.mugsun.core.tx.config.MugsunTxAutoConfiguration
+com.mugsun.core.tx.outbox.MugsunOutboxAutoConfiguration

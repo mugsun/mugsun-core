@@ -8,12 +8,22 @@
 
 ### 新增
 
-- 新增可选消息队列模块 `mugsun-starter-mq`（默认关闭，`mugsun.mq.enabled=true` 开启）
-  - 提供 `MqTemplate`、`MqMessage`、`@MqListener` 与 `MqTransport` 扩展点
-  - 内置本地分发与可选 Redis Stream 传输，可注册自定义 Bean 对接外部 MQ
-- 新增可选分布式事务模块 `mugsun-starter-tx`（默认关闭，`mugsun.tx.enabled=true` 开启）
-  - 提供 `@DistributedTx`、`TxTemplate`、`TxContext` 与 `TxCoordinator` 扩展点
-  - 内置本地协调器与 Apache Seata 反射适配，按需引入 Seata 即自动接管
+- `mugsun-core-tool` 新增跨模块基础 SPI：`UserContext`、`UserContextHolder`、
+  `TenantContextHolder` 与 `BatchLookupSpi`
+- 补全 `mugsun-starter-mq` 生产级 Redis Stream 消费组与广播能力
+  - 实现 `XGROUP`/`XREADGROUP`/`XACK`、失败重试转死信流（`:dlq`）与超时 `XCLAIM` 认领
+  - 新增 `MqBroadcaster`（本地与 Redis Pub/Sub 集群广播通道），经真 Redis 容器验证
+- 补全 `mugsun-starter-tx` 真实本地事务、Outbox 本地消息表与 Seata XID 桥接
+  - `LocalTxCoordinator` 接入 Spring `PlatformTransactionManager` 支持真实事务提交与回滚
+  - 新增 `OutboxTemplate`/`OutboxRelay`/`JdbcOutboxStore` 与消费端幂等守卫 `IdempotentConsumerGuard`
+  - 新增 `SeataXidBridge` 供跨服务透传绑定全局事务 XID
+- 新增统一 XSS 防护模块 `mugsun-starter-xss`（默认关闭，`mugsun.xss.enabled=true` 开启）
+  - 基于原生 Jsoup 提供 `STRICT`/`RELAXED`/`ESCAPE` 模式、路径排除与 `@XssIgnore`
+  - 请求级上下文隔离，JSON 反序列化净化仅在 HTTP 入站生效，不干扰内部调用与缓存
+- 新增节假日日历模块 `mugsun-starter-holidays`
+  - 内置 2024–2026 中国法定节假日与调休补班，支持 YAML 配置与 `HolidayOverrideProvider` 动态覆写
+  - 提供工作日判定、`nextWorkday`/`addWorkdays`/`countWorkdays` 推算方法
+- `mugsun-bom` 纳入 `jsoup`（1.23.2）、`mugsun-starter-xss` 与 `mugsun-starter-holidays`
 
 ## [0.3.0] - 2026-11-22
 

@@ -37,6 +37,14 @@ public class MqTemplate {
 		transport.subscribe(qualifyTopic(topic), consumer);
 	}
 
+	public void subscribe(String topic, String group, MqConsumer consumer) {
+		if (group == null || group.isBlank()) {
+			transport.subscribe(qualifyTopic(topic), consumer);
+		} else {
+			transport.subscribe(qualifyTopic(topic), group.trim(), consumer);
+		}
+	}
+
 	public String qualifyTopic(String topic) {
 		if (topic == null || topic.isBlank()) {
 			throw new IllegalArgumentException("topic must not be blank");

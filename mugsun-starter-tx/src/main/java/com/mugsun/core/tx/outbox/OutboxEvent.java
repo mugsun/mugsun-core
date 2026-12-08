@@ -1,0 +1,52 @@
+package com.mugsun.core.tx.outbox;
+
+import java.time.Instant;
+import java.util.Map;
+import java.util.Objects;
+import java.util.UUID;
+
+/**
+ * 本地消息表事件记录：与业务写入落在同一关系库本地事务内，保证「业务落库」与「事件必发」原子一致。
+ */
+public record OutboxEvent(
+	String id,
+	String topic,
+	String tag,
+	String aggregateType,
+	String aggregateId,
+	String tenantId,
+	String payload,
+	Map<String, String> headers,
+	OutboxStatus status,
+	int retryCount,
+	Instant nextRetryAt,
+	Instant createdAt,
+	String lastError
+) {
+
+	public OutboxEvent {
+		id = (id == null || id.isBlank()) ? UUID.randomUUID().toString().replace("-", "") : id;
+		Objects.requireNonNull(topic, "topic must not be null");
+		if (topic.isBlank()) {
+			throw new IllegalArgumentException("topic must not be blank");
+		}
+		tag = tag == null ? "" : tag;
+		aggregateType = aggregateType == null ? "" : aggregateType;
+		aggregateId = aggregateId == null ? "" : aggregateId;
+		tenantId = tenantId == null ? "" : tenantId;
+		payload = payload == null ? "" : payload;
+		headers = headers == null ? Map.of() : Map.copyOf(headers);
+		status = status == null ? OutboxStatus.PENDING : status;
+		Instant now = Instant.now();
+		createdAt = createdAt == null ? now : createdAt;
+		nextRetryAt = nextRetryAt == null ? createdAt : nextRetryAt;
+		lastError = lastError == null ? "" : lastError;
+	}
+
+	public static OutboxEvent pending(String topic, String tag, String aggregateType, String aggregateId,
+									  String tenantId, String payload, Map<String, String> headers) {
+		Instant now = Instant.now();
+		return new OutboxEvent(null, topic, tag, aggregateType, aggregateId, tenantId, payload, headers,
+			OutboxStatus.PENDING, 0, now, now, "");
+	}
+}

@@ -14,7 +14,7 @@ import java.lang.reflect.Method;
 import java.util.Map;
 
 /**
- * 扫描容器内标注了 {@link MqListener} 的方法，按主题与标签自动向 {@link MqTemplate} 登记订阅。
+ * 扫描容器内标注了 {@link MqListener} 的方法，按主题、消费组与标签自动向 {@link MqTemplate} 登记订阅。
  */
 public class MqListenerRegistrar implements SmartInitializingSingleton {
 
@@ -44,7 +44,7 @@ public class MqListenerRegistrar implements SmartInitializingSingleton {
 		}
 		ReflectionUtils.makeAccessible(method);
 		String expectedTag = annotation.tag();
-		mqTemplate.subscribe(annotation.topic(), message -> {
+		mqTemplate.subscribe(annotation.topic(), annotation.group(), message -> {
 			if (!expectedTag.isEmpty() && !expectedTag.equals(message.tag())) {
 				return;
 			}

@@ -39,5 +39,11 @@
 			<artifactId>spring-boot-starter-test</artifactId>
 			<scope>test</scope>
 		</dependency>
+		<!-- 拿真的 Redis 验证 Stream 消费组、竞争消费、死信队列、故障认领和 Pub/Sub 集群广播；无 Docker 自动跳过 -->
+		<dependency>
+			<groupId>org.testcontainers</groupId>
+			<artifactId>testcontainers-junit-jupiter</artifactId>
+			<scope>test</scope>
+		</dependency>
 	</dependencies>
 </project>

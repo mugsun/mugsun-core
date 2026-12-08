@@ -1,5 +1,7 @@
 package com.mugsun.core.mq.config;
 
+import com.mugsun.core.mq.broadcast.MqBroadcaster;
+import com.mugsun.core.mq.broadcast.RedisPubSubBroadcaster;
 import com.mugsun.core.mq.transport.MqTransport;
 import com.mugsun.core.mq.transport.RedisStreamMqTransport;
 import org.springframework.beans.factory.BeanFactory;
@@ -14,9 +16,29 @@ final class RedisStreamMqTransportFactory {
 	private RedisStreamMqTransportFactory() {
 	}
 
-	static MqTransport create(BeanFactory beanFactory, long maxLen) {
+	static MqTransport createTransport(BeanFactory beanFactory, MqProperties properties) {
 		ObjectProvider<StringRedisTemplate> provider = beanFactory.getBeanProvider(StringRedisTemplate.class);
 		StringRedisTemplate redis = provider.getIfAvailable();
-		return redis == null ? null : new RedisStreamMqTransport(redis, maxLen);
+		if (redis == null) {
+			return null;
+		}
+		RedisStreamMqTransport.Options options = new RedisStreamMqTransport.Options(
+			properties.getStreamMaxLen(),
+			properties.getConsumerGroup(),
+			properties.getConsumerName(),
+			properties.getPollBatchSize(),
+			properties.getPollBlockMs(),
+			properties.getMaxRetries(),
+			properties.getRetryDelayMs(),
+			properties.getClaimIdleMs(),
+			properties.getClaimIntervalMs(),
+			properties.getDlqSuffix());
+		return new RedisStreamMqTransport(redis, options);
+	}
+
+	static MqBroadcaster createBroadcaster(BeanFactory beanFactory, MqProperties properties) {
+		ObjectProvider<StringRedisTemplate> provider = beanFactory.getBeanProvider(StringRedisTemplate.class);
+		StringRedisTemplate redis = provider.getIfAvailable();
+		return redis == null ? null : new RedisPubSubBroadcaster(redis, properties.getBroadcastPrefix());
 	}
 }

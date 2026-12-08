@@ -18,6 +18,9 @@ public @interface MqListener {
 	/** 订阅的主题名（不包含 {@code mugsun.mq.topic-prefix} 前缀） */
 	String topic();
 
+	/** 可选消费组名：留空使用 {@code mugsun.mq.consumer-group} 默认组；同组内多实例竞争消费，不同组各自全量消费 */
+	String group() default "";
+
 	/** 可选标签过滤：留空表示接收该主题的全部消息 */
 	String tag() default "";
 }

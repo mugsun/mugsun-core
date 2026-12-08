@@ -1,0 +1,174 @@
+package com.mugsun.core.tx.outbox;
+
+import com.mugsun.core.tool.context.TenantContextHolder;
+import com.mugsun.core.tx.coordinator.LocalTxCoordinator;
+import com.mugsun.core.tx.coordinator.SeataXidBridge;
+import com.mugsun.core.tx.coordinator.SpringTransactionBridge;
+import com.mugsun.core.tx.template.TxTemplate;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+@DisplayName("真实 JDBC 事务与 Transactional Outbox 端到端测试")
+class JdbcOutboxEndToEndTest {
+
+	private JdbcTemplate jdbc;
+	private DataSourceTransactionManager txManager;
+	private TxTemplate txTemplate;
+	private JdbcOutboxStore outboxStore;
+	private JdbcProcessedEventStore processedStore;
+
+	@BeforeEach
+	void setUp() {
+		String db = "outbox_" + UUID.randomUUID().toString().replace("-", "");
+		DriverManagerDataSource ds = new DriverManagerDataSource(
+			"jdbc:h2:mem:" + db + ";DB_CLOSE_DELAY=-1;MODE=PostgreSQL", "sa", "");
+		this.jdbc = new JdbcTemplate(ds);
+		this.txManager = new DataSourceTransactionManager(ds);
+		this.txTemplate = new TxTemplate(new LocalTxCoordinator(new SpringTransactionBridge(txManager)), 30);
+		this.outboxStore = new JdbcOutboxStore(jdbc);
+		this.processedStore = new JdbcProcessedEventStore(jdbc);
+
+		jdbc.execute("CREATE TABLE biz_order (id VARCHAR(64) PRIMARY KEY, amount INT NOT NULL)");
+		jdbc.execute(outboxStore.createTableDdl());
+		jdbc.execute(processedStore.createTableDdl());
+	}
+
+	@AfterEach
+	void tearDown() {
+		TenantContextHolder.clear();
+		SeataXidBridge.restoreXid(null);
+	}
+
+	@Test
+	@DisplayName("业务写库 + Outbox 入队在同一 JDBC 事务内：异常时同时回滚，零幽灵事件")
+	void rollbackRollsBackBothBusinessAndOutbox() {
+		OutboxTemplate outbox = new OutboxTemplate(outboxStore, null);
+
+		assertThatThrownBy(() -> txTemplate.execute("create-order-fail", () -> {
+			jdbc.update("INSERT INTO biz_order (id, amount) VALUES (?, ?)", "o-1", 100);
+			outbox.enqueue("order.created", "order", "o-1", "{\"id\":\"o-1\"}");
+			throw new IllegalStateException("downstream-check-failed");
+		})).isInstanceOf(IllegalStateException.class);
+
+		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM biz_order", Integer.class)).isZero();
+		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM sys_tx_outbox", Integer.class)).isZero();
+	}
+
+	@Test
+	@DisplayName("提交后中继器成功投递，消费端幂等守卫保证重复投递仅执行一次")
+	void commitRelayAndIdempotentConsumer() {
+		OutboxTemplate outbox = new OutboxTemplate(outboxStore, null);
+		List<OutboxEvent> published = new CopyOnWriteArrayList<>();
+		OutboxRelay relay = new OutboxRelay(outboxStore, published::add, 10, 3, 100, 1000, 60_000);
+
+		OutboxEvent created = TenantContextHolder.execute("t-001", () -> {
+			try {
+				return txTemplate.execute("create-order-ok", () -> {
+					jdbc.update("INSERT INTO biz_order (id, amount) VALUES (?, ?)", "o-2", 250);
+					return outbox.enqueue("order.created", "paid", "order", "o-2", "{\"amount\":250}", Map.of("source", "api"));
+				});
+			} catch (Throwable t) {
+				throw new RuntimeException(t);
+			}
+		});
+
+		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM biz_order", Integer.class)).isEqualTo(1);
+		assertThat(relay.pollOnce()).isEqualTo(1);
+		assertThat(published).hasSize(1);
+		OutboxEvent sent = published.get(0);
+		assertThat(sent.id()).isEqualTo(created.id());
+		assertThat(sent.tenantId()).isEqualTo("t-001");
+		assertThat(sent.headers()).containsEntry("source", "api");
+		assertThat(jdbc.queryForObject("SELECT status FROM sys_tx_outbox WHERE id = ?", String.class, created.id()))
+			.isEqualTo(OutboxStatus.SENT.name());
+
+		// 消费端幂等守卫：同一事件重复投递两次，业务只执行一次
+		IdempotentConsumerGuard guard = new IdempotentConsumerGuard(processedStore);
+		AtomicInteger handled = new AtomicInteger();
+		assertThat(guard.runOnce("billing-svc", sent.id(), handled::incrementAndGet)).isTrue();
+		assertThat(guard.runOnce("billing-svc", sent.id(), handled::incrementAndGet)).isFalse();
+		assertThat(handled.get()).isEqualTo(1);
+	}
+
+	@Test
+	@DisplayName("投递失败按指数退避重试，超过上限进入 DEAD 状态")
+	void retryBackoffAndDeadTransition() {
+		OutboxTemplate outbox = new OutboxTemplate(outboxStore, null);
+		AtomicReference<Instant> now = new AtomicReference<>(Instant.parse("2026-12-08T00:00:00Z"));
+		Clock mutableClock = new Clock() {
+			@Override
+			public ZoneOffset getZone() {
+				return ZoneOffset.UTC;
+			}
+
+			@Override
+			public Clock withZone(java.time.ZoneId zone) {
+				return this;
+			}
+
+			@Override
+			public Instant instant() {
+				return now.get();
+			}
+		};
+
+		OutboxEvent evt = new OutboxEvent(
+			"evt-retry-1", "tenant.purged", "", "tenant", "t-9", "t-9", "{}",
+			Map.of(), OutboxStatus.PENDING, 0, now.get(), now.get(), "");
+		outboxStore.insert(evt);
+
+		OutboxRelay failingRelay = new OutboxRelay(outboxStore, e -> {
+			throw new RuntimeException("mq-down");
+		}, "w1", 10, 2, 1000, 5000, 60_000, mutableClock);
+
+		// 第 1 次失败 -> retryCount=1, 退避 1s
+		assertThat(failingRelay.pollOnce()).isZero();
+		assertThat(jdbc.queryForObject("SELECT status FROM sys_tx_outbox WHERE id = ?", String.class, evt.id()))
+			.isEqualTo(OutboxStatus.PENDING.name());
+		// 退避期未到，不会提前重投
+		assertThat(failingRelay.pollOnce()).isZero();
+
+		// 推进 1s -> 第 2 次失败 -> retryCount=2, 退避 2s
+		now.set(now.get().plusSeconds(1));
+		assertThat(failingRelay.pollOnce()).isZero();
+		assertThat(jdbc.queryForObject("SELECT retry_count FROM sys_tx_outbox WHERE id = ?", Integer.class, evt.id()))
+			.isEqualTo(2);
+
+		// 推进 2s -> 第 3 次失败（超过 maxRetries=2）-> DEAD
+		now.set(now.get().plusSeconds(2));
+		assertThat(failingRelay.pollOnce()).isZero();
+		assertThat(jdbc.queryForObject("SELECT status FROM sys_tx_outbox WHERE id = ?", String.class, evt.id()))
+			.isEqualTo(OutboxStatus.DEAD.name());
+		assertThat(jdbc.queryForObject("SELECT last_error FROM sys_tx_outbox WHERE id = ?", String.class, evt.id()))
+			.contains("mq-down");
+	}
+
+	@Test
+	@DisplayName("SeataXidBridge 绑定与恢复 XID 上下文")
+	void seataXidBridgeRoundTrip() {
+		assertThat(SeataXidBridge.currentXid()).isNull();
+		String prev = SeataXidBridge.bindXid("192.168.1.1:8091:123456");
+		assertThat(prev).isNull();
+		assertThat(SeataXidBridge.currentXid()).isEqualTo("192.168.1.1:8091:123456");
+		SeataXidBridge.restoreXid(prev);
+		assertThat(SeataXidBridge.currentXid()).isNull();
+	}
+}

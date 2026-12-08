@@ -3,6 +3,7 @@ package com.mugsun.core.tx.config;
 import com.mugsun.core.tx.aspect.DistributedTxAspect;
 import com.mugsun.core.tx.coordinator.LocalTxCoordinator;
 import com.mugsun.core.tx.coordinator.SeataTxCoordinator;
+import com.mugsun.core.tx.coordinator.SpringTransactionBridge;
 import com.mugsun.core.tx.coordinator.TxCoordinator;
 import com.mugsun.core.tx.template.TxTemplate;
 import org.slf4j.Logger;
@@ -14,6 +15,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
+import org.springframework.util.ClassUtils;
 
 /**
  * 分布式事务自动配置：默认关闭，配置 {@code mugsun.tx.enabled=true} 后启用。
@@ -25,15 +27,17 @@ public class MugsunTxAutoConfiguration {
 
 	private static final Logger log = LoggerFactory.getLogger(MugsunTxAutoConfiguration.class);
 
+	private static final String SPRING_TX_MANAGER = "org.springframework.transaction.PlatformTransactionManager";
+
 	@Bean
 	@ConditionalOnMissingBean
 	public TxCoordinator txCoordinator(TxProperties properties, BeanFactory beanFactory) {
 		TxProperties.Mode mode = properties.getMode();
-		if (mode == TxProperties.Mode.LOCAL) {
-			return new LocalTxCoordinator();
-		}
 		ClassLoader classLoader = beanFactory instanceof ConfigurableBeanFactory configurable
 			? configurable.getBeanClassLoader() : getClass().getClassLoader();
+		if (mode == TxProperties.Mode.LOCAL) {
+			return createLocalCoordinator(beanFactory, classLoader);
+		}
 		SeataTxCoordinator seata = SeataTxCoordinator.tryCreate(classLoader);
 		if (seata != null) {
 			return seata;
@@ -41,8 +45,14 @@ public class MugsunTxAutoConfiguration {
 		if (mode == TxProperties.Mode.SEATA) {
 			throw new IllegalStateException("mugsun.tx.mode=seata，但类路径中未找到 Seata GlobalTransactionContext");
 		}
-		log.warn("未检测到 Seata 客户端，分布式事务退回本地协调器（仅单库有效）；跨库事务请引入 Seata 或注册自定义 TxCoordinator");
-		return new LocalTxCoordinator();
+		log.warn("未检测到 Seata 客户端，分布式事务使用本地协调器（支持真实 Spring 本地事务；跨库最终一致推荐使用 Transactional Outbox）");
+		return createLocalCoordinator(beanFactory, classLoader);
+	}
+
+	private static LocalTxCoordinator createLocalCoordinator(BeanFactory beanFactory, ClassLoader classLoader) {
+		SpringTransactionBridge bridge = ClassUtils.isPresent(SPRING_TX_MANAGER, classLoader)
+			? SpringTransactionBridge.tryResolve(beanFactory) : null;
+		return new LocalTxCoordinator(bridge);
 	}
 
 	@Bean

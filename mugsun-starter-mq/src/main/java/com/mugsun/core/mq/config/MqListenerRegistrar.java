@@ -44,7 +44,14 @@ public class MqListenerRegistrar implements SmartInitializingSingleton {
 		}
 		ReflectionUtils.makeAccessible(method);
 		String expectedTag = annotation.tag();
-		mqTemplate.subscribe(annotation.topic(), annotation.group(), message -> {
+		// 标签不符时消费方只是静默返回、整条仍被确认：同主题同默认组下别的服务只听另一个标签时，
+		// 拿到不匹配消息的那个服务确认掉，真正的消费者永远看不到。故未显式写组时按标签派生组名，
+		// 不同标签各走各的组、全量投递；显式写了组仍是竞争消费语义（同组多实例分摊，组内的人自己保证标签划分）
+		String effectiveGroup = annotation.group();
+		if ((effectiveGroup == null || effectiveGroup.isBlank()) && !expectedTag.isBlank()) {
+			effectiveGroup = "tag-" + expectedTag.trim().replaceAll("[^A-Za-z0-9_-]", "_");
+		}
+		mqTemplate.subscribe(annotation.topic(), effectiveGroup, message -> {
 			if (!expectedTag.isEmpty() && !expectedTag.equals(message.tag())) {
 				return;
 			}

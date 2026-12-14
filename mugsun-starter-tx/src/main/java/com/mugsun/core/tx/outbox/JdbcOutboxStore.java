@@ -111,24 +111,30 @@ public class JdbcOutboxStore implements OutboxStore {
 	}
 
 	@Override
-	public void markSent(String eventId, Instant sentAt) {
+	public void markSent(String eventId, String workerId, Instant sentAt) {
 		jdbc.update(
-			"UPDATE " + table + " SET status = ?, sent_at = ?, locked_by = NULL, locked_at = NULL, last_error = '' WHERE id = ?",
-			OutboxStatus.SENT.name(), Timestamp.from(sentAt), eventId);
+			"UPDATE " + table + " SET status = ?, sent_at = ?, locked_by = NULL, locked_at = NULL, last_error = ''"
+				+ " WHERE id = ? AND status = ? AND locked_by = ?",
+			OutboxStatus.SENT.name(), Timestamp.from(sentAt), eventId,
+			OutboxStatus.PROCESSING.name(), workerId);
 	}
 
 	@Override
-	public void markRetry(String eventId, int nextRetryCount, Instant nextRetryAt, String error) {
+	public void markRetry(String eventId, String workerId, int nextRetryCount, Instant nextRetryAt, String error) {
 		jdbc.update(
-			"UPDATE " + table + " SET status = ?, retry_count = ?, next_retry_at = ?, locked_by = NULL, locked_at = NULL, last_error = ? WHERE id = ?",
-			OutboxStatus.PENDING.name(), nextRetryCount, Timestamp.from(nextRetryAt), truncate(error), eventId);
+			"UPDATE " + table + " SET status = ?, retry_count = ?, next_retry_at = ?, locked_by = NULL, locked_at = NULL, last_error = ?"
+				+ " WHERE id = ? AND status = ? AND locked_by = ?",
+			OutboxStatus.PENDING.name(), nextRetryCount, Timestamp.from(nextRetryAt), truncate(error), eventId,
+			OutboxStatus.PROCESSING.name(), workerId);
 	}
 
 	@Override
-	public void markDead(String eventId, int retryCount, String error) {
+	public void markDead(String eventId, String workerId, int retryCount, String error) {
 		jdbc.update(
-			"UPDATE " + table + " SET status = ?, retry_count = ?, locked_by = NULL, locked_at = NULL, last_error = ? WHERE id = ?",
-			OutboxStatus.DEAD.name(), retryCount, truncate(error), eventId);
+			"UPDATE " + table + " SET status = ?, retry_count = ?, locked_by = NULL, locked_at = NULL, last_error = ?"
+				+ " WHERE id = ? AND status = ? AND locked_by = ?",
+			OutboxStatus.DEAD.name(), retryCount, truncate(error), eventId,
+			OutboxStatus.PROCESSING.name(), workerId);
 	}
 
 	@Override

@@ -31,7 +31,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /**
  * 基于 Redis Stream 消费组的分布式消息传输实现：
  * <ul>
- *   <li>生产端使用 {@code XADD}（配合近似 {@code MAXLEN} 裁剪）持久化写入，不再伪造本机同步回调；</li>
+ *   <li>生产端使用 {@code XADD} 持久化写入，超阈值时只裁「所有组都已确认」的记录前缀（见 {@code trimAckedOnly}），不再伪造本机同步回调；</li>
  *   <li>消费端按 {@code (topic, group)} 自动建组（{@code XGROUP CREATE ... MKSTREAM}）并通过后台线程 {@code XREADGROUP} 竞争消费；</li>
  *   <li>消费成功执行 {@code XACK}；失败按配置重试，耗尽后写入死信流（{@code <topic><dlqSuffix>}）并确认原消息防阻塞；</li>
  *   <li>周期执行 {@code XPENDING}/{@code XCLAIM} 接管宕机节点遗留的超时未确认消息。</li>
@@ -108,9 +108,65 @@ public class RedisStreamMqTransport implements MqTransport, SmartLifecycle, Auto
 		Map<String, String> fields = toFields(message);
 		RecordId recordId = redis.opsForStream().add(StreamRecords.string(fields).withStreamKey(message.topic()));
 		if (options.maxLen() > 0) {
-			redis.opsForStream().trim(message.topic(), options.maxLen(), true);
+			trimAckedOnly(message.topic());
 		}
 		return recordId != null ? recordId.getValue() : message.id();
+	}
+
+	/** 上次安全裁剪尝试时刻（纳秒，按 topic）：消费滞后时每条 send 都全量算阈值太贵，节流到 5 秒一次 */
+	private final Map<String, Long> lastTrimAttemptNanos = new ConcurrentHashMap<>();
+
+	/**
+	 * 安全裁剪：只删「所有消费组都已确认」的记录前缀，绝不按固定长度裁未确认消息。
+	 * 此前每次 XADD 后按 MAXLEN 近似裁，消费者停掉或积压超阈值时最老的未确认消息被直接删掉、不进死信。
+	 * 阈值 = 各组（最早未确认 id；无未确认则最后投递 id）的最小值，XTRIM MINID 只删小于阈值的记录；
+	 * 没有任何消费组时不裁（还没人能确认）。裁剪失败只记日志，绝不让辅助动作拖垮发送。
+	 * maxLen 自此只是触发阈值：积压时流可以超过它——正确性优先于长度上限，滞留的未确认消息靠接管/死信流程收口。
+	 */
+	private void trimAckedOnly(String topic) {
+		try {
+			Long size = redis.opsForStream().size(topic);
+			if (size == null || size <= options.maxLen()) {
+				return;
+			}
+			long now = System.nanoTime();
+			Long last = lastTrimAttemptNanos.get(topic);
+			if (last != null && now - last < java.util.concurrent.TimeUnit.SECONDS.toNanos(5)) {
+				return;
+			}
+			lastTrimAttemptNanos.put(topic, now);
+			var groups = redis.opsForStream().groups(topic);
+			if (groups == null || groups.isEmpty()) {
+				return;
+			}
+			RecordId threshold = null;
+			for (var group : groups) {
+				RecordId candidate;
+				var summary = redis.opsForStream().pending(topic, group.groupName());
+				if (summary != null && summary.getTotalPendingMessages() > 0) {
+					candidate = summary.minRecordId();
+				} else if (group.lastDeliveredId() != null) {
+					candidate = RecordId.of(group.lastDeliveredId());
+				} else {
+					candidate = null;
+				}
+				if (candidate != null && (threshold == null || compareRecordId(candidate, threshold) < 0)) {
+					threshold = candidate;
+				}
+			}
+			if (threshold != null) {
+				redis.opsForStream().trim(topic,
+					org.springframework.data.redis.connection.RedisStreamCommands.XTrimOptions.of(
+						org.springframework.data.redis.connection.RedisStreamCommands.TrimOptions.minId(threshold)));
+			}
+		} catch (RuntimeException e) {
+			log.warn("Redis Stream 安全裁剪失败（不影响发送）：topic={} err={}", topic, e.getMessage());
+		}
+	}
+
+	private static int compareRecordId(RecordId a, RecordId b) {
+		int byTime = Long.compare(a.getTimestamp(), b.getTimestamp());
+		return byTime != 0 ? byTime : Long.compare(a.getSequence(), b.getSequence());
 	}
 
 	@Override
@@ -269,11 +325,17 @@ public class RedisStreamMqTransport implements MqTransport, SmartLifecycle, Auto
 		MqMessage message = fromRecord(key, record);
 		int attempts = 0;
 		RuntimeException lastFailure = null;
+		// 同一条消息挂多个监听器时逐个记完成：某个失败重试整段时，已成功的别再跑一遍（副作用会重复）
+		java.util.Set<Integer> doneConsumers = new java.util.HashSet<>();
 		while (attempts <= options.maxRetries()) {
 			attempts++;
 			try {
-				for (MqConsumer consumer : consumers) {
-					consumer.onMessage(message);
+				for (int i = 0; i < consumers.size(); i++) {
+					if (doneConsumers.contains(i)) {
+						continue;
+					}
+					consumers.get(i).onMessage(message);
+					doneConsumers.add(i);
 				}
 				redis.opsForStream().acknowledge(key.topic(), key.group(), record.getId());
 				return;

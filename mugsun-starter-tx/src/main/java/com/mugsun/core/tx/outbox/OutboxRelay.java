@@ -68,18 +68,18 @@ public class OutboxRelay implements SmartLifecycle, AutoCloseable {
 			for (OutboxEvent event : batch) {
 				try {
 					publisher.publish(event);
-					store.markSent(event.id(), clock.instant());
+					store.markSent(event.id(), workerId, clock.instant());
 					sent++;
 				} catch (RuntimeException ex) {
 					int nextRetry = event.retryCount() + 1;
 					String err = ex.getClass().getSimpleName() + ": " + (ex.getMessage() == null ? "" : ex.getMessage());
 					if (nextRetry > maxRetries) {
-						store.markDead(event.id(), nextRetry, err);
+						store.markDead(event.id(), workerId, nextRetry, err);
 						log.error("Outbox 事件重试耗尽已转入 DEAD：id={} topic={} retries={}",
 							event.id(), event.topic(), nextRetry, ex);
 					} else {
 						long backoff = computeBackoffMs(nextRetry);
-						store.markRetry(event.id(), nextRetry, clock.instant().plusMillis(backoff), err);
+						store.markRetry(event.id(), workerId, nextRetry, clock.instant().plusMillis(backoff), err);
 						log.warn("Outbox 事件投递失败，将在 {}ms 后第 {} 次重试：id={} topic={} err={}",
 							backoff, nextRetry, event.id(), event.topic(), err);
 					}

@@ -100,12 +100,65 @@ class JdbcOutboxEndToEndTest {
 		assertThat(jdbc.queryForObject("SELECT status FROM sys_tx_outbox WHERE id = ?", String.class, created.id()))
 			.isEqualTo(OutboxStatus.SENT.name());
 
-		// 消费端幂等守卫：同一事件重复投递两次，业务只执行一次
+		// 消费端幂等守卫：同一事件重复投递两次，业务只执行一次（每次都在业务事务内调用）
 		IdempotentConsumerGuard guard = new IdempotentConsumerGuard(processedStore);
 		AtomicInteger handled = new AtomicInteger();
-		assertThat(guard.runOnce("billing-svc", sent.id(), handled::incrementAndGet)).isTrue();
-		assertThat(guard.runOnce("billing-svc", sent.id(), handled::incrementAndGet)).isFalse();
+		assertThat(inTxGuard(guard, "billing-svc", sent.id(), handled::incrementAndGet)).isTrue();
+		assertThat(inTxGuard(guard, "billing-svc", sent.id(), handled::incrementAndGet)).isFalse();
 		assertThat(handled.get()).isEqualTo(1);
+
+		// 无事务调用守卫直接拒绝：登记即提交、业务失败撤不回占位会把消息误吞
+		assertThatThrownBy(() -> guard.runOnce("billing-svc", "evt-no-tx", () -> {
+		})).isInstanceOf(IllegalStateException.class);
+	}
+
+	/** 业务失败时去重登记随事务回滚：下一次投递仍能执行；过了 CAS 的旧 worker 收尾不许覆盖新状态 */
+	@Test
+	@DisplayName("幂等登记随业务回滚；旧 worker 的标记写不进已被别人认领的事件")
+	void guardRollbackAndStaleWorkerCas() {
+		IdempotentConsumerGuard guard = new IdempotentConsumerGuard(processedStore);
+		assertThatThrownBy(() -> inTxGuard(guard, "billing-svc", "evt-fail-1", () -> {
+			throw new IllegalStateException("business-down");
+		})).isInstanceOf(IllegalStateException.class);
+		AtomicInteger handled = new AtomicInteger();
+		assertThat(inTxGuard(guard, "billing-svc", "evt-fail-1", handled::incrementAndGet)).isTrue();
+		assertThat(handled.get()).isEqualTo(1);
+
+		// CAS：w1 认领后锁超时，w2 重新认领并投递成功；w1 的失败收尾不许把 SENT 改回 PENDING
+		OutboxEvent evt = new OutboxEvent(
+			"evt-cas-1", "order.created", "", "order", "o-cas", "t-1", "{}",
+			Map.of(), OutboxStatus.PENDING, 0, Instant.now(), Instant.now(), "");
+		outboxStore.insert(evt);
+		assertThat(outboxStore.claimBatch("w1", 10, Instant.now())).hasSize(1);
+		outboxStore.resetStaleProcessing(Instant.now().plusSeconds(2), Instant.now());
+		assertThat(outboxStore.claimBatch("w2", 10, Instant.now())).hasSize(1);
+		outboxStore.markSent(evt.id(), "w2", Instant.now());
+		outboxStore.markRetry(evt.id(), "w1", 9, Instant.now().plusSeconds(30), "stale-fail");
+		assertThat(jdbc.queryForObject("SELECT status FROM sys_tx_outbox WHERE id = ?", String.class, evt.id()))
+			.isEqualTo(OutboxStatus.SENT.name());
+	}
+
+	/** 配了中继器时不在事务里入队直接拒绝（先落库再触发投递，业务回滚收不回事件） */
+	@Test
+	@DisplayName("无事务入队（配了中继器时）被拒绝，且没有落行")
+	void enqueueWithoutTransactionIsRejected() {
+		OutboxRelay relay = new OutboxRelay(outboxStore, e -> {
+		}, 10, 3, 100, 1000, 60_000);
+		OutboxTemplate outbox = new OutboxTemplate(outboxStore, relay);
+		assertThatThrownBy(() -> outbox.enqueue("order.created", "order", "o-no-tx", "{}"))
+			.isInstanceOf(IllegalStateException.class);
+		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM sys_tx_outbox", Integer.class)).isZero();
+	}
+
+	/** 在编程式事务里调守卫（守卫要求真实事务存在，行为异常原样透传） */
+	private boolean inTxGuard(IdempotentConsumerGuard guard, String group, String eventId, Runnable action) {
+		try {
+			return txTemplate.execute("consume", () -> guard.runOnce(group, eventId, action));
+		} catch (RuntimeException e) {
+			throw e;
+		} catch (Throwable t) {
+			throw new RuntimeException(t);
+		}
 	}
 
 	@Test

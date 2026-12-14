@@ -27,6 +27,11 @@ public class OutboxTemplate {
 
 	public OutboxEvent enqueue(String topic, String tag, String aggregateType, String aggregateId,
 							   String payload, Map<String, String> headers) {
+		// 配了中继器时必须在业务事务里入队：不在事务里时插入即提交、随后的业务失败收不回这条事件，
+		// 还会立刻 triggerAsync 把它发出去（幽灵消息）。没配中继器（只落库待别的巡检投递）不受此限
+		if (relay != null && !TransactionSynchronizationManager.isSynchronizationActive()) {
+			throw new IllegalStateException("Outbox 入队必须在业务数据库事务内调用（当前无事务，业务失败将无法收回已落库的事件）");
+		}
 		String tenantId = TenantContextHolder.currentTenantId().orElse("");
 		OutboxEvent event = OutboxEvent.pending(topic, tag, aggregateType, aggregateId, tenantId, payload, headers);
 		store.insert(event);

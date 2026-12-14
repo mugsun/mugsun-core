@@ -49,6 +49,13 @@ public class XssSanitizer {
 	 */
 	private static String cleanStrict(String input) {
 		if (input.indexOf('<') < 0 && input.indexOf('>') < 0) {
+			// 无尖括号不等于安全：纯 javascript:/vbscript:/data:text/html 链接没有 < >，
+			// 被当作 href 输出时一样执行脚本。浏览器还会吞掉 scheme 里的空白与控制符，判定前先压掉它们
+			String compact = input.replaceAll("[\\u0000-\\u0020]", "").toLowerCase(java.util.Locale.ROOT);
+			if (compact.startsWith("javascript:") || compact.startsWith("vbscript:")
+				|| compact.startsWith("data:text/html")) {
+				return "";
+			}
 			return input;
 		}
 		String stripped = Jsoup.clean(input, "", Safelist.none(), NO_PRETTY);

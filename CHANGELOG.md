@@ -6,6 +6,25 @@
 
 ## [Unreleased]
 
+### 不兼容变更
+
+- `OutboxStore` 标记方法增加 workerId 参数（CAS 更新）：`markSent(eventId, workerId, sentAt)`、
+  `markRetry(eventId, workerId, ...)`、`markDead(eventId, workerId, ...)`。
+  实现方必须按 `status=PROCESSING AND locked_by=workerId` 更新，旧调用点须跟着改
+- `OutboxTemplate.enqueue` 配了中继器时必须在业务事务内调用，否则抛 `IllegalStateException`
+- `IdempotentConsumerGuard.runOnce` 必须在业务数据库事务内调用，否则抛 `IllegalStateException`
+  （去重登记与业务同事务回滚；此前无事务时会把失败消息误吞）
+
+### 修复
+
+- Outbox 完成更新按认领 worker 做 CAS：锁超时被他人重新认领后，
+  旧 worker 的失败收尾不再把已发送事件改回待发送
+- Redis Stream 不再按 MAXLEN 近似裁剪未确认消息：只裁所有消费组都已确认的记录前缀
+  （maxLen 自此只是触发阈值；积压时流可以超过它）
+- MQ 标签监听未显式写消费组时按标签派生组名（`tag-<标签>`），同组不同标签不再互相确认吞消息；
+  同一条消息挂多个监听器时逐个记录完成，重试不重跑已成功的监听器
+- XSS STRICT 模式拦截纯 `javascript:`/`vbscript:`/`data:text/html` 链接（无尖括号也拦）
+
 ### 新增
 
 - `mugsun-core-tool` 新增跨模块基础 SPI：`UserContext`、`UserContextHolder`、

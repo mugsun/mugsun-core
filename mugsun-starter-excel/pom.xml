@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+	xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+	xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+	<modelVersion>4.0.0</modelVersion>
+
+	<parent>
+		<groupId>com.mugsun</groupId>
+		<artifactId>mugsun-core</artifactId>
+		<version>0.4.0-SNAPSHOT</version>
+	</parent>
+
+	<artifactId>mugsun-starter-excel</artifactId>
+	<name>mugsun-starter-excel</name>
+	<description>Excel 导入导出起步依赖：基于 FastExcel 的流式写出与读取工具（ExcelUtil）、行级字典翻译与列脱敏钩子（ExcelRowHook），公共 API 签名与 starter-web 内嵌版一致以便平替</description>
+
+	<dependencies>
+		<dependency>
+			<groupId>com.mugsun</groupId>
+			<artifactId>mugsun-core-tool</artifactId>
+			<version>${mugsun.version}</version>
+		</dependency>
+		<!-- HttpServletResponse / MultipartFile 签名沿用 starter-web 内嵌版（保持公共 API 一致），故需 webmvc 类型在 classpath；
+		     只用 InputStream/OutputStream 重载的场景可在应用侧排除本依赖，不影响 ExcelUtil 的静态重载部分 -->
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-webmvc</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-configuration-processor</artifactId>
+			<optional>true</optional>
+		</dependency>
+		<dependency>
+			<groupId>cn.idev.excel</groupId>
+			<artifactId>fastexcel</artifactId>
+			<version>${fastexcel.version}</version>
+		</dependency>
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-test</artifactId>
+			<scope>test</scope>
+		</dependency>
+	</dependencies>
+</project>

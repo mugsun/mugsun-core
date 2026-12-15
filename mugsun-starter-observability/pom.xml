@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+	xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+	xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+	<modelVersion>4.0.0</modelVersion>
+
+	<parent>
+		<groupId>com.mugsun</groupId>
+		<artifactId>mugsun-core</artifactId>
+		<version>0.4.0-SNAPSHOT</version>
+	</parent>
+
+	<artifactId>mugsun-starter-observability</artifactId>
+	<name>mugsun-starter-observability</name>
+	<description>可观测起步依赖：Actuator 端点门控（仅 health/info 公开，其余 fail-closed 需鉴权）与 Micrometer 指标装配默认（敏感端点默认不暴露）</description>
+
+	<dependencies>
+		<dependency>
+			<groupId>com.mugsun</groupId>
+			<artifactId>mugsun-core-tool</artifactId>
+			<version>${mugsun.version}</version>
+		</dependency>
+		<!-- 拒绝文案按请求语言翻译：ActuatorAuthFilter 用 I18n.translate 把 ResultCode 的中文原文（即键）译好再写响应，
+		     译文在 starter-i18n 的 i18n/mugsun-core_en.properties；原 boot 过滤器经 DirectResponse 同样硬依赖 I18n，
+		     故此处为必备依赖（可选依赖会让没引 i18n 的应用在拒绝路径上缺类），不再随 jar 带一份译文副本 -->
+		<dependency>
+			<groupId>com.mugsun</groupId>
+			<artifactId>mugsun-starter-i18n</artifactId>
+			<version>${mugsun.version}</version>
+		</dependency>
+		<!-- Servlet 过滤器只在 Web 应用里用：应用自己引了 Web 才注册门控过滤器，没引（定时任务、网关）不被迫带 WebMVC -->
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-webmvc</artifactId>
+			<optional>true</optional>
+		</dependency>
+		<!-- Actuator 本体：健康/信息/指标端点与 Micrometer 注册表装配都在这里 -->
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-actuator</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>io.micrometer</groupId>
+			<artifactId>micrometer-core</artifactId>
+		</dependency>
+		<!-- Prometheus 注册表可选：应用引了且显式开启 management.prometheus.metrics.export 才创建，本模块的默认值保持关闭 -->
+		<dependency>
+			<groupId>io.micrometer</groupId>
+			<artifactId>micrometer-registry-prometheus</artifactId>
+			<optional>true</optional>
+		</dependency>
+		<!-- Sa-Token 适配可选：应用 classpath 上有 Sa-Token 时自动用它做登录+权限码校验，没有则走 SPI 的 fail-closed 默认拒绝 -->
+		<dependency>
+			<groupId>cn.dev33</groupId>
+			<artifactId>sa-token-spring-boot4-starter</artifactId>
+			<version>${sa-token.version}</version>
+			<optional>true</optional>
+		</dependency>
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-configuration-processor</artifactId>
+			<optional>true</optional>
+		</dependency>
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-test</artifactId>
+			<scope>test</scope>
+		</dependency>
+	</dependencies>
+</project>

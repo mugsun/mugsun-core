@@ -88,6 +88,13 @@
 		<module>mugsun-starter-tx</module>
 		<module>mugsun-starter-xss</module>
 		<module>mugsun-starter-holidays</module>
+		<module>mugsun-starter-observability</module>
+		<module>mugsun-starter-doc</module>
+		<module>mugsun-starter-cache</module>
+		<module>mugsun-starter-excel</module>
+		<module>mugsun-starter-trace</module>
+		<module>mugsun-starter-http</module>
+		<module>mugsun-starter-test</module>
 	</modules>
 
 	<!--

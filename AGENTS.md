@@ -15,7 +15,13 @@ mugsun 的基础库：BOM 加若干 starter，发布到 Maven Central。最新�
 | `mugsun-starter-mq` | `com.mugsun.core.mq` | `annotation.MqListener`，`message.MqMessage`，`template.MqTemplate`，`transport.MqTransport`（`LocalMqTransport` / `RedisStreamMqTransport`），`config.MugsunMqAutoConfiguration`（默认关闭） |
 | `mugsun-starter-tx` | `com.mugsun.core.tx` | `annotation.DistributedTx`，`context.TxContext`，`template.TxTemplate`，`coordinator.TxCoordinator`（`LocalTxCoordinator` / `SeataTxCoordinator`），`config.MugsunTxAutoConfiguration`（默认关闭） |
 | `mugsun-starter-mybatis` | `com.mugsun.core.mybatis` | `base.BaseEntity`，`web.DuplicateKeyExceptionHandler`，`config.MugsunMybatisWebAutoConfiguration` |
-| `mugsun-starter-web` | `com.mugsun.core.web` | `handler.GlobalExceptionHandler`，`crypto.*`，`excel.ExcelUtil`，`jackson.SafeNumberModule`，`config.MugsunWebAutoConfiguration` |
+| `mugsun-starter-web` | `com.mugsun.core.web` | `handler.GlobalExceptionHandler`，`crypto.*`，`jackson.SafeNumberModule`，`config.MugsunWebAutoConfiguration` |
+| `mugsun-starter-doc` | `com.mugsun.core.doc` | `DocProperties`，`config.MugsunDocAutoConfiguration`，`config.DocEnvironmentPostProcessor` |
+| `mugsun-starter-observability` | `com.mugsun.core.observability` | `web.ActuatorAuthFilter`，`SaTokenActuatorAccessChecker`，`config.MugsunObservabilityAutoConfiguration`，`config.ObservabilityEnvironmentPostProcessor` |
+| `mugsun-starter-excel` | `com.mugsun.core.excel` | `ExcelUtil`，`ExcelRowHook`，`MugsunExcelAutoConfiguration` |
+| `mugsun-starter-cache` | `com.mugsun.core.cache` | `JetCacheRedisUri`，`RedisScanSupport`，`JetCacheRedisUriEnvironmentPostProcessor`，`JetCacheDevFallbackEnvironmentPostProcessor`，`MugsunCacheAutoConfiguration` |
+| `mugsun-starter-trace` | `com.mugsun.core.trace` | `W3cTraceContext`，`TraceSegment`，`web.TraceServletFilter`，`web.TraceWebFilter`，`config.MugsunTraceAutoConfiguration` |
+| `mugsun-starter-http` | `com.mugsun.core.http` | `HttpClientFactory`，`annotation.HttpClient`，`Bulkhead`，`config.MugsunHttpAutoConfiguration` |
 
 ## 分层与命名
 
@@ -76,7 +82,7 @@ mugsun 的基础库：BOM 加若干 starter，发布到 Maven Central。最新�
 | 结果码 | `com.mugsun.core.tool.api.ResultCode` |
 | 实体基类 | `com.mugsun.core.mybatis.base.BaseEntity` |
 | 树构建 | `com.mugsun.core.tool.tree.TreeUtil` |
-| Excel | `com.mugsun.core.web.excel.ExcelUtil` |
+| Excel | `com.mugsun.core.excel.ExcelUtil`（`mugsun-starter-excel`） |
 | 加解密注解 | `com.mugsun.core.web.crypto.ApiEncrypt` / `ApiDecrypt` |
 | 分布式锁 | `com.mugsun.core.lock.annotation.DistributedLock` / `com.mugsun.core.lock.template.LockTemplate` |
 | 多语言取文案 | `com.mugsun.core.i18n.message.I18n` |

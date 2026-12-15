@@ -36,11 +36,7 @@
 			<artifactId>sa-token-spring-boot4-starter</artifactId>
 			<version>${sa-token.version}</version>
 		</dependency>
-		<dependency>
-			<groupId>cn.idev.excel</groupId>
-			<artifactId>fastexcel</artifactId>
-			<version>${fastexcel.version}</version>
-		</dependency>
+		<!-- Excel 读写已移到 mugsun-starter-excel（com.mugsun.core.excel.ExcelUtil），本模块不再带 fastexcel -->
 		<!-- 接口国密加解密：Hutool Crypto(SM4) + BouncyCastle -->
 		<dependency>
 			<groupId>cn.hutool</groupId>

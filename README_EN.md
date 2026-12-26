@@ -16,7 +16,7 @@
     <a href="https://github.com/mugsun/mugsun-core/releases/latest"><img src="https://img.shields.io/github/v/release/mugsun/mugsun-core?style=flat-square&color=1d84ff" alt="Release" /></a>
     <a href="https://github.com/mugsun/mugsun-core/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/mugsun/mugsun-core/ci.yml?branch=main&style=flat-square&label=CI" alt="CI" /></a>
     <a href="https://github.com/mugsun/mugsun-core/actions/workflows/repo-checks.yml"><img src="https://img.shields.io/github/actions/workflow/status/mugsun/mugsun-core/repo-checks.yml?branch=main&style=flat-square&label=Repo%20Checks" alt="Repo Checks" /></a>
-    <img src="https://img.shields.io/badge/JDK-21%2B-ED8B00?style=flat-square&logo=openjdk&logoColor=white" alt="JDK 21+" />
+    <a href="./pom.xml"><img src="https://img.shields.io/badge/JDK-21%2B-ED8B00?style=flat-square&logo=openjdk&logoColor=white" alt="JDK 21+" /></a>
     <a href="./LICENSE"><img src="https://img.shields.io/github/license/mugsun/mugsun-core?style=flat-square&color=2ea44f" alt="License: MIT" /></a>
   </p>
 
@@ -61,7 +61,7 @@
 </dependencies>
 ```
 
-**2. Write a clean 12-line controller:**
+**2. Write a minimal controller:**
 
 ```java
 @RestController
@@ -92,7 +92,7 @@ X-Trace-Id: 4bf92f3577b34da6a3ce929d0e0e4736
   "code": 200,
   "success": true,
   "data": { "id": "632467910326329499", "title": "The Three-Body Problem" },
-  "msg": "操作成功",
+  "msg": "Success",
   "dataType": null
 }
 ```
@@ -125,20 +125,20 @@ mvn -B clean install -DskipTests
 
 ```mermaid
 flowchart LR
-    n_0a3010["Your Application (Spring Boot 4)"]
-    n_c69382["mugsun-bom (18 Modules + Stack Pins)"]
-    n_c07607["mugsun-starter-web (Web / Security / Jackson 3)"]
+    app["Your Application (Spring Boot 4)"]
+    bom["mugsun-bom (18 Modules + Stack Pins)"]
+    web["mugsun-starter-web (Web / Security / Jackson 3)"]
     data["Data & Messaging (mybatis / cache / lock / mq / tx)"]
     cloud["Cloud & Observability (trace / observability / http / cloud)"]
-    n_7e495b["mugsun-core-tool (Zero-Spring Kernel SPI)"]
+    tool["mugsun-core-tool (Zero-Spring Kernel SPI)"]
 
-    n_0a3010 -.->|"import BOM"| n_c69382
-    n_0a3010 --> n_c07607
-    n_0a3010 --> data
-    n_0a3010 --> cloud
-    n_c07607 --> n_7e495b
-    data --> n_7e495b
-    cloud --> n_7e495b
+    app -.->|"import BOM"| bom
+    app --> web
+    app --> data
+    app --> cloud
+    web --> tool
+    data --> tool
+    cloud --> tool
 ```
 
 Every starter bean registers with `@ConditionalOnMissingBean` — declare your own bean of the same type and the default backs off cleanly.
@@ -151,7 +151,7 @@ Every starter bean registers with `@ConditionalOnMissingBean` — declare your o
 | | `mugsun-starter-i18n` | Zero-config `Accept-Language` response translation with `i18n/*.properties`, `MessageProvider`, and WebFlux support |
 | | `mugsun-starter-xss` | Native Jsoup XSS sanitizer for forms and inbound JSON (off by default) with 3 modes, exclusions, and `@XssIgnore` |
 | | `mugsun-starter-excel` | FastExcel streaming import/export helper (`ExcelUtil`) with row-level `ExcelRowHook` |
-| | `mugsun-starter-holidays` | Statutory holiday and adjusted workday calendar (`HolidayCalendar`) with YAML defaults and dynamic overrides |
+| | `mugsun-starter-holidays` | Chinese statutory holiday and adjusted workday calendar (`HolidayCalendar`) with YAML defaults and dynamic overrides |
 | **Data & Messaging** | `mugsun-starter-mybatis` | MyBatis-Flex auto-configuration, `BaseEntity` (Snowflake ID, audit fields, soft delete), and cross-dialect duplicate-key handling |
 | | `mugsun-starter-cache` | JetCache Redis URI synthesis, non-prod Redis fallback, and non-blocking `RedisScanSupport` |
 | | `mugsun-starter-lock` | `@DistributedLock` and `LockTemplate` with Redis auto-renewal (`30s` lease) and in-process fallback |
@@ -201,7 +201,7 @@ boolean ran = lockTemplate.tryRun("job:log-clean", this::clean);
 <details>
 <summary>Advanced Reference: Zero-Boilerplate i18n & BaseEntity / TreeUtil / ExcelUtil</summary>
 
-Add `mugsun-starter-i18n` and drop `src/main/resources/i18n/messages_en.properties` (`source=translation`) to localize `R.msg` automatically from `Accept-Language` without changing existing message literals. Use `I18n.get("用户 {0} 不存在", username)` for parameterized messages or implement `MessageProvider` for DB-backed translations (defaults: `mugsun.i18n.default-locale=zh-CN`, `translate-response=true`).
+Add `mugsun-starter-i18n` and drop `src/main/resources/i18n/messages_en.properties` (`key=translation`, accepting either dot-separated keys or default-locale source literals) to localize `R.msg` automatically from `Accept-Language` without changing existing call sites. Use `I18n.get("user.not.found", username)` for parameterized messages or implement `MessageProvider` for DB-backed translations (defaults: `mugsun.i18n.default-locale=zh-CN`, `translate-response=true`).
 
 ```java
 @Table("book")
@@ -250,5 +250,3 @@ mvn -B -Prelease clean deploy -DskipTests
 ```
 
 </details>
-
-<!-- doc-rev: r1-24820761 -->

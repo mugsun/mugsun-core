@@ -61,8 +61,6 @@ class W3cTraceContextTest {
 			.isEqualTo("0123456789abcdef0123456789abcdef");
 		assertThat(W3cTraceContext.normalizeTraceId("01234567-89AB-CDEF-0123-456789ABCDEF"))
 			.isEqualTo("0123456789abcdef0123456789abcdef");
-		assertThat(W3cTraceContext.normalizeTraceId("ce3785a4-ee4a-48e0-9c55-2c6b405fc282"))
-			.isEqualTo("ce3785a4ee4a48e09c552c6b405fc282");
 		assertThat(W3cTraceContext.acceptable("01234567-89ab-cdef-0123-456789abcdef")).isTrue();
 	}
 

@@ -16,7 +16,7 @@
     <a href="https://github.com/mugsun/mugsun-core/releases/latest"><img src="https://img.shields.io/github/v/release/mugsun/mugsun-core?style=flat-square&color=1d84ff" alt="Release" /></a>
     <a href="https://github.com/mugsun/mugsun-core/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/mugsun/mugsun-core/ci.yml?branch=main&style=flat-square&label=CI" alt="CI" /></a>
     <a href="https://github.com/mugsun/mugsun-core/actions/workflows/repo-checks.yml"><img src="https://img.shields.io/github/actions/workflow/status/mugsun/mugsun-core/repo-checks.yml?branch=main&style=flat-square&label=Repo%20Checks" alt="Repo Checks" /></a>
-    <img src="https://img.shields.io/badge/JDK-21%2B-ED8B00?style=flat-square&logo=openjdk&logoColor=white" alt="JDK 21+" />
+    <a href="./pom.xml"><img src="https://img.shields.io/badge/JDK-21%2B-ED8B00?style=flat-square&logo=openjdk&logoColor=white" alt="JDK 21+" /></a>
     <a href="./LICENSE"><img src="https://img.shields.io/github/license/mugsun/mugsun-core?style=flat-square&color=2ea44f" alt="License: MIT" /></a>
   </p>
 
@@ -125,20 +125,20 @@ mvn -B clean install -DskipTests
 
 ```mermaid
 flowchart LR
-    n_0a3010["你的应用 (Spring Boot 4)"]
-    n_c69382["mugsun-bom (18 模块 + 第三方基线)"]
-    n_c07607["mugsun-starter-web (Web / 安全 / Jackson 3)"]
+    app["你的应用 (Spring Boot 4)"]
+    bom["mugsun-bom (18 模块 + 第三方基线)"]
+    web["mugsun-starter-web (Web / 安全 / Jackson 3)"]
     data["数据与消息 (mybatis / cache / lock / mq / tx)"]
     cloud["云原生与观测 (trace / observability / http / cloud)"]
-    n_7e495b["mugsun-core-tool (零 Spring 内核 SPI)"]
+    tool["mugsun-core-tool (零 Spring 内核 SPI)"]
 
-    n_0a3010 -.->|"import BOM"| n_c69382
-    n_0a3010 --> n_c07607
-    n_0a3010 --> data
-    n_0a3010 --> cloud
-    n_c07607 --> n_7e495b
-    data --> n_7e495b
-    cloud --> n_7e495b
+    app -.->|"import BOM"| bom
+    app --> web
+    app --> data
+    app --> cloud
+    web --> tool
+    data --> tool
+    cloud --> tool
 ```
 
 所有 Starter 均按 `@ConditionalOnMissingBean` 装配：自行声明同类型 Bean，默认实现即自动让位。
@@ -250,5 +250,3 @@ mvn -B -Prelease clean deploy -DskipTests
 ```
 
 </details>
-
-<!-- doc-rev: r1-24820761 -->

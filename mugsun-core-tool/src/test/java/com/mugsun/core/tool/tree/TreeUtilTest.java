@@ -149,6 +149,22 @@ class TreeUtilTest {
 	}
 
 	@Test
+	@DisplayName("超出 Long 缓存范围的雪花 ID 按值匹配父子关系")
+	void buildsTreeWithSnowflakeRangeIds() {
+		long rootId = 568063740690998566L;
+		long childId = rootId + 1L;
+		List<Node> flat = Arrays.asList(
+			new Node(Long.valueOf(rootId), 0L),
+			new Node(Long.valueOf(childId), Long.valueOf(rootId))
+		);
+
+		List<Node> roots = TreeUtil.build(flat, 0L);
+
+		assertThat(roots).extracting(Node::getId).containsExactly(rootId);
+		assertThat(roots.get(0).getChildren()).extracting(Node::getId).containsExactly(childId);
+	}
+
+	@Test
 	@DisplayName("深链（3000 层）不栈溢出")
 	void deepChainDoesNotOverflow() {
 		List<Node> flat = new ArrayList<>();

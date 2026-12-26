@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+	xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+	xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+	<modelVersion>4.0.0</modelVersion>
+
+	<parent>
+		<groupId>com.mugsun</groupId>
+		<artifactId>mugsun-core</artifactId>
+		<version>1.0.0</version>
+		<relativePath>../pom.xml</relativePath>
+	</parent>
+
+	<artifactId>mugsun-starter-test</artifactId>
+	<name>mugsun-starter-test</name>
+	<description>集成测试基座：Testcontainers 惰性单例容器（PostgreSQL/Redis）+ 外部服务切换 + 动态属性注册 + TestRestTemplate/MockMvc 装配辅助</description>
+
+	<dependencies>
+		<!--
+			本模块的主源码就是给下游测试用的基类/工具，依赖方向与普通 starter 相反：
+			以下依赖一律 compile 作用域——声明 test 作用域不会传递给消费方，下游测试拿不到基类依赖。
+			坐标与版本一律由 Spring Boot 父 BOM 托管，与 mugsun-boot-core 测试基线同源。
+		-->
+		<!-- @SpringBootTest / @DynamicPropertySource / JdbcTemplate 注入 / AssertJ 等测试装配本体 -->
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-test</artifactId>
+		</dependency>
+		<!-- Spring Boot 4 起 TestRestTemplate 位于独立模块，基类用于真实端口 HTTP 调用 -->
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-resttestclient</artifactId>
+		</dependency>
+		<!-- 容器本体（GenericContainer 装 Redis）与其 JUnit 扩展入口 -->
+		<dependency>
+			<groupId>org.testcontainers</groupId>
+			<artifactId>testcontainers</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>org.testcontainers</groupId>
+			<artifactId>testcontainers-junit-jupiter</artifactId>
+		</dependency>
+		<!-- PostgreSQL Testcontainers 支持 -->
+		<dependency>
+			<groupId>org.testcontainers</groupId>
+			<artifactId>testcontainers-postgresql</artifactId>
+		</dependency>
+		<!-- JdbcTemplate 注入字段与附加库建库工具（ensureExtraDatabase） -->
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-jdbc</artifactId>
+		</dependency>
+		<!-- readBody 解析响应信封；全面采用 Jackson 3（tools.jackson） -->
+		<dependency>
+			<groupId>tools.jackson.core</groupId>
+			<artifactId>jackson-databind</artifactId>
+		</dependency>
+	</dependencies>
+</project>

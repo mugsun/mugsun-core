@@ -1,0 +1,57 @@
+# 更新日志
+
+本文件记录 [mugsun-core](https://github.com/mugsun/mugsun-core) 的重要变更，
+格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循
+[语义化版本](https://semver.org/lang/zh-CN/)。
+
+## [1.0.0] - 2026-12-26
+
+首个 `1.0.0` 正式发布版本，基于 JDK 21、Spring Boot 4.1.3 与 Jackson 3，
+包含依赖管理 BOM、核心工具库与 16 个 Spring Boot Starter（共 18 个模块）。
+
+### 依赖管理与工具
+
+- `mugsun-bom`：统一管理本仓 18 个模块及核心第三方依赖版本（Jackson 3/2、
+  MyBatis-Flex、Sa-Token、JetCache、FastExcel、Jsoup、BouncyCastle、
+  Resilience4j、Spring Cloud 2025.1、Nacos 3.2.4 与 jqwik）
+- `mugsun-core-tool`：零 Spring 依赖的统一返回 `R`、`ResultCode`、业务异常
+  `ServiceException`/`ForbiddenException`、防成环 `TreeUtil` 及跨模块 SPI
+
+### Web、安全与持久化
+
+- `mugsun-starter-web`：全局异常处理、Jackson 3 大整数安全序列化、
+  `@MugsunView` 四级角色视图过滤、Sa-Token 注解鉴权与 SM4-GCM 接口传输加解密
+- `mugsun-starter-mybatis`：MyBatis-Flex 自动装配、`BaseEntity` 雪花主键与
+  逻辑删除、多库唯一约束冲突统一转换（含达梦错误码映射）
+- `mugsun-starter-xss`：基于原生 Jsoup 的入站表单与 JSON XSS 净化（默认关闭），
+  支持 `STRICT`/`RELAXED`/`ESCAPE` 模式、路径排除与 `@XssIgnore`
+- `mugsun-starter-i18n`：零配置 `Accept-Language` 响应文案与占位符翻译，
+  支持 `i18n/*.properties` 与 `MessageProvider` 数据库扩展
+
+### 分布式基础设施
+
+- `mugsun-starter-lock`：`@DistributedLock` 与 `LockTemplate` 分布式锁，
+  支持 Redis 自动续期与无 Redis 时单机降级
+- `mugsun-starter-cache`：JetCache Redis URI 自动合成与口令编码核对、
+  非生产环境无 Redis 自动降级及 `RedisScanSupport` 分批扫描
+- `mugsun-starter-mq`：统一消息门面（默认关闭），支持本地分发、
+  Redis Stream 消费组（`XACK`/重试/死信/`XCLAIM`）与集群广播 `MqBroadcaster`
+- `mugsun-starter-tx`：分布式事务门面（默认关闭），提供本地事务桥接、
+  Transactional Outbox 本地消息表、幂等消费守卫与 Seata XID 透传
+- `mugsun-starter-cloud`：微服务基座，提供 `@MugsunCloudApplication`、`@Inner`、
+  OpenFeign + Jackson 3 适配、Sentinel 多语言 429 响应与优先 IP 负载均衡
+
+### 可观测、扩展与测试
+
+- `mugsun-starter-trace`：W3C `traceparent` 与 `X-Trace-Id` 解析传播，
+  支持 Servlet / WebFlux 双栈与 `RestClient` 出站拦截器
+- `mugsun-starter-observability`：Actuator 端点 fail-closed 鉴权门控与
+  `LogSecretsMasking` 日志凭证出口脱敏
+- `mugsun-starter-doc`：SpringDoc OpenAPI 零样板装配，支持多分组配置且生产默认关闭
+- `mugsun-starter-http`：基于 `HttpServiceProxyFactory` 的声明式 HTTP 客户端，
+  内置超时、幂等重试与并发舱壁
+- `mugsun-starter-excel`：基于 FastExcel 的导入导出工具，支持流式写出与行级钩子
+- `mugsun-starter-holidays`：中国法定节假日与调休工作日历，支持配置与动态覆写
+- `mugsun-starter-test`：PostgreSQL 16 / Redis 7 惰性单例容器与集成测试基座
+
+[1.0.0]: https://github.com/mugsun/mugsun-core/releases/tag/v1.0.0

@@ -1,0 +1,26 @@
+# gitleaks 配置：在默认规则上追加精确 allowlist。
+# 新增或修改 allowlist 条目须经代码安全审查；只写位置和规则名，不写真实密钥。
+# 条目按「规则 + 文件 + 精确值」同时匹配放行（AND），避免宽泛豁免。
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+# 仅针对指定历史提交中的已移除开发占位值放行；当前及后续提交不受影响。
+description = "历史提交中已移除的接口加密开发占位值（generic-api-key）"
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["ea4a2b00da9540cea447fa6f0ab0f3506f394ef6", "b95a865d207914715f70c2101ed1761f36f42726"]
+paths = ['''^mugsun-starter-web/src/main/java/com/mugsun/core/web/crypto/ApiCryptoService\.java$''']
+
+[[allowlists]]
+# 跨端互通的公开测试向量（api-crypto-vectors.json），非真实密钥。
+# path 与精确向量值同时匹配才放行（AND），同文件中的其他值仍会触发告警。
+description = "公开跨端测试向量 api-crypto-vectors.json，非真实密钥（generic-api-key）"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^mugsun-starter-web/src/test/resources/crypto/api-crypto-vectors\.json$''']
+regexTarget = "secret"
+regexes = [
+  '''^00112233445566778899aabbccddeeff$''',
+]

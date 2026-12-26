@@ -1,0 +1,3 @@
+org.springframework.boot.EnvironmentPostProcessor=\
+com.mugsun.core.cache.JetCacheDevFallbackEnvironmentPostProcessor,\
+com.mugsun.core.cache.JetCacheRedisUriEnvironmentPostProcessor

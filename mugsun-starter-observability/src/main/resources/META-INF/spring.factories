@@ -1,0 +1,4 @@
+org.springframework.boot.EnvironmentPostProcessor=\
+com.mugsun.core.observability.config.ObservabilityEnvironmentPostProcessor
+org.springframework.context.ApplicationListener=\
+com.mugsun.core.observability.logging.LogSecretsMasking

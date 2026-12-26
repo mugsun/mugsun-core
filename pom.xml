@@ -1,0 +1,374 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+	xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+	xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+	<modelVersion>4.0.0</modelVersion>
+
+	<parent>
+		<groupId>org.springframework.boot</groupId>
+		<artifactId>spring-boot-starter-parent</artifactId>
+		<version>4.1.3</version>
+		<relativePath/>
+	</parent>
+
+	<groupId>com.mugsun</groupId>
+	<artifactId>mugsun-core</artifactId>
+	<version>1.0.0</version>
+	<packaging>pom</packaging>
+	<name>mugsun-core</name>
+	<description>Mugsun platform shared kernel: BOM, core tools, and Spring Boot starters</description>
+	<url>https://github.com/mugsun/mugsun-core</url>
+
+	<licenses>
+		<license>
+			<name>MIT License</name>
+			<url>https://opensource.org/license/mit</url>
+			<distribution>repo</distribution>
+		</license>
+	</licenses>
+
+	<developers>
+		<developer>
+			<name>mugsun</name>
+			<organization>mugsun</organization>
+			<organizationUrl>https://mugsun.com</organizationUrl>
+		</developer>
+	</developers>
+
+	<scm>
+		<connection>scm:git:git://github.com/mugsun/mugsun-core.git</connection>
+		<developerConnection>scm:git:ssh://github.com/mugsun/mugsun-core.git</developerConnection>
+		<url>https://github.com/mugsun/mugsun-core</url>
+		<tag>HEAD</tag>
+	</scm>
+
+	<properties>
+		<java.version>21</java.version>
+		<mugsun.version>1.0.0</mugsun.version>
+		<!-- 两代 Jackson 统一收敛至 Spring Boot 4.1.3 同线版本（业务主管线走 Jackson 3，中间件保留 Jackson 2 库） -->
+		<jackson2.version>2.21.8</jackson2.version>
+		<jackson3.version>3.1.8</jackson3.version>
+		<!-- 安全基线覆盖：锁定 Tomcat / BouncyCastle 上游安全版本 -->
+		<tomcat.version>11.0.29</tomcat.version>
+		<!-- 微服务云原生基座：Spring Cloud 2025.1.5 + Spring Cloud Alibaba 2025.1.0.0 + Nacos 3.2.4 -->
+		<spring-cloud.version>2025.1.5</spring-cloud.version>
+		<spring-cloud-alibaba.version>2025.1.0.0</spring-cloud-alibaba.version>
+		<nacos-client.version>3.2.4</nacos-client.version>
+		<mybatis-flex.version>1.11.8</mybatis-flex.version>
+		<!-- Spring Framework 7 要 mybatis-spring 4.x；mybatis-flex-spring-boot4-starter 1.11.8 自己声明的也是 4.0.0 -->
+		<mybatis-spring.version>4.0.0</mybatis-spring.version>
+		<mybatis.version>3.5.19</mybatis.version>
+		<sa-token.version>1.46.0</sa-token.version>
+		<jetcache.version>2.7.9</jetcache.version>
+		<x-file-storage.version>2.3.0</x-file-storage.version>
+		<minio.version>8.6.0</minio.version>
+		<!-- 供应链安全基线覆盖：收敛下游传递依赖 HIGH CVE（jettison/beanutils/snappy-java/junrar/guava） -->
+		<jettison.version>1.5.4</jettison.version>
+		<commons-beanutils.version>1.11.0</commons-beanutils.version>
+		<snappy-java.version>1.1.10.9</snappy-java.version>
+		<junrar.version>7.6.1</junrar.version>
+		<guava.version>33.7.2-jre</guava.version>
+		<!-- 对齐 x-file-storage-core 2.3.0 编译期 provided 版本 -->
+		<aliyun-oss.version>3.16.1</aliyun-oss.version>
+		<sms4j.version>3.3.4</sms4j.version>
+		<warm-flow.version>1.8.9</warm-flow.version>
+		<powerjob.version>5.1.7</powerjob.version>
+		<liteflow.version>2.16.3</liteflow.version>
+		<fastexcel.version>1.3.0</fastexcel.version>
+		<hutool.version>5.8.39</hutool.version>
+		<jsoup.version>1.23.2</jsoup.version>
+		<bouncycastle.version>1.85.2</bouncycastle.version>
+		<!-- springdoc 3.x 对应 Spring Boot 4（2.x 对应 Spring Boot 3） -->
+		<springdoc.version>3.1.1</springdoc.version>
+		<justauth.version>1.16.7</justauth.version>
+		<!-- 离线 IP 归属地：ip2region（xdb 查询客户端，数据文件外置不入库） -->
+		<ip2region.version>3.3.7</ip2region.version>
+		<!-- fastjson2 的 v1 兼容桥接：替换 JustAuth 传递的旧 fastjson 1.x，消除供应链风险 -->
+		<fastjson2.version>2.0.61</fastjson2.version>
+		<!-- 熔断舱壁 Resilience4j 与属性测试引擎 jqwik -->
+		<resilience4j.version>2.4.0</resilience4j.version>
+		<jqwik.version>1.9.3</jqwik.version>
+		<!-- Maven Central publishing (release profile only) -->
+		<central-publishing.version>0.11.0</central-publishing.version>
+		<maven-source-plugin.version>3.3.1</maven-source-plugin.version>
+		<maven-javadoc-plugin.version>3.11.2</maven-javadoc-plugin.version>
+		<maven-gpg-plugin.version>3.2.7</maven-gpg-plugin.version>
+	</properties>
+
+	<modules>
+		<module>mugsun-bom</module>
+		<module>mugsun-core-tool</module>
+		<module>mugsun-starter-web</module>
+		<module>mugsun-starter-mybatis</module>
+		<module>mugsun-starter-lock</module>
+		<module>mugsun-starter-i18n</module>
+		<module>mugsun-starter-mq</module>
+		<module>mugsun-starter-tx</module>
+		<module>mugsun-starter-xss</module>
+		<module>mugsun-starter-holidays</module>
+		<module>mugsun-starter-observability</module>
+		<module>mugsun-starter-doc</module>
+		<module>mugsun-starter-cache</module>
+		<module>mugsun-starter-excel</module>
+		<module>mugsun-starter-trace</module>
+		<module>mugsun-starter-http</module>
+		<module>mugsun-starter-cloud</module>
+		<module>mugsun-starter-test</module>
+	</modules>
+
+	<dependencyManagement>
+		<dependencies>
+			<!-- 两代 Jackson 双 BOM 置顶收敛：导入型托管先声明者优先，避免 core/annotations/databind 版本错配 -->
+			<dependency>
+				<groupId>com.fasterxml.jackson</groupId>
+				<artifactId>jackson-bom</artifactId>
+				<version>${jackson2.version}</version>
+				<type>pom</type>
+				<scope>import</scope>
+			</dependency>
+			<dependency>
+				<groupId>tools.jackson</groupId>
+				<artifactId>jackson-bom</artifactId>
+				<version>${jackson3.version}</version>
+				<type>pom</type>
+				<scope>import</scope>
+			</dependency>
+			<!-- 统一对齐 bcprov/bcutil/bcpkix/bcjmail 等全套 jdk18on 版本，消除 split-package 与上游 CVE -->
+			<dependency>
+				<groupId>org.bouncycastle</groupId>
+				<artifactId>bc-jdk18on-bom</artifactId>
+				<version>${bouncycastle.version}</version>
+				<type>pom</type>
+				<scope>import</scope>
+			</dependency>
+			<!-- 供应链安全基线覆盖（置于 Spring Cloud / SCA BOM 之前，避免被旧传递版本抢占） -->
+			<dependency>
+				<groupId>org.codehaus.jettison</groupId>
+				<artifactId>jettison</artifactId>
+				<version>${jettison.version}</version>
+			</dependency>
+			<dependency>
+				<groupId>commons-beanutils</groupId>
+				<artifactId>commons-beanutils</artifactId>
+				<version>${commons-beanutils.version}</version>
+			</dependency>
+			<dependency>
+				<groupId>org.xerial.snappy</groupId>
+				<artifactId>snappy-java</artifactId>
+				<version>${snappy-java.version}</version>
+			</dependency>
+			<dependency>
+				<groupId>com.github.junrar</groupId>
+				<artifactId>junrar</artifactId>
+				<version>${junrar.version}</version>
+			</dependency>
+			<dependency>
+				<groupId>com.google.guava</groupId>
+				<artifactId>guava</artifactId>
+				<version>${guava.version}</version>
+			</dependency>
+			<!-- 显式锁定 Nacos 客户端 3.2.4 并排除遗留 logback-12 适配器，避免与 Boot 4 Logback 1.5 冲突 -->
+			<dependency>
+				<groupId>com.alibaba.nacos</groupId>
+				<artifactId>nacos-client</artifactId>
+				<version>${nacos-client.version}</version>
+				<exclusions>
+					<exclusion>
+						<groupId>com.alibaba.nacos</groupId>
+						<artifactId>nacos-logback-adapter-12</artifactId>
+					</exclusion>
+				</exclusions>
+			</dependency>
+			<dependency>
+				<groupId>com.alibaba.cloud</groupId>
+				<artifactId>spring-cloud-starter-alibaba-nacos-config</artifactId>
+				<version>${spring-cloud-alibaba.version}</version>
+				<exclusions>
+					<exclusion>
+						<groupId>com.alibaba</groupId>
+						<artifactId>druid-spring-boot-starter</artifactId>
+					</exclusion>
+					<exclusion>
+						<groupId>com.alibaba.nacos</groupId>
+						<artifactId>nacos-client</artifactId>
+					</exclusion>
+				</exclusions>
+			</dependency>
+			<dependency>
+				<groupId>com.alibaba.cloud</groupId>
+				<artifactId>spring-cloud-starter-alibaba-nacos-discovery</artifactId>
+				<version>${spring-cloud-alibaba.version}</version>
+				<exclusions>
+					<exclusion>
+						<groupId>com.alibaba.nacos</groupId>
+						<artifactId>nacos-client</artifactId>
+					</exclusion>
+				</exclusions>
+			</dependency>
+			<!-- 熔断舱壁 Resilience4j BOM（置于 Spring Cloud BOM 之前，优先锁定 2.4.0） -->
+			<dependency>
+				<groupId>io.github.resilience4j</groupId>
+				<artifactId>resilience4j-bom</artifactId>
+				<version>${resilience4j.version}</version>
+				<type>pom</type>
+				<scope>import</scope>
+			</dependency>
+			<!-- 属性测试引擎 jqwik（用于状态机与不变量属性测试） -->
+			<dependency>
+				<groupId>net.jqwik</groupId>
+				<artifactId>jqwik</artifactId>
+				<version>${jqwik.version}</version>
+			</dependency>
+			<!-- Spring Cloud 与 Spring Cloud Alibaba BOM 置于业务安全基线之后，不抢占 Jackson/BouncyCastle 等基线版本 -->
+			<dependency>
+				<groupId>org.springframework.cloud</groupId>
+				<artifactId>spring-cloud-dependencies</artifactId>
+				<version>${spring-cloud.version}</version>
+				<type>pom</type>
+				<scope>import</scope>
+			</dependency>
+			<dependency>
+				<groupId>com.alibaba.cloud</groupId>
+				<artifactId>spring-cloud-alibaba-dependencies</artifactId>
+				<version>${spring-cloud-alibaba.version}</version>
+				<type>pom</type>
+				<scope>import</scope>
+			</dependency>
+		</dependencies>
+	</dependencyManagement>
+
+	<build>
+		<plugins>
+			<plugin>
+				<groupId>org.apache.maven.plugins</groupId>
+				<artifactId>maven-enforcer-plugin</artifactId>
+				<executions>
+					<execution>
+						<id>ban-jackson2-autoconfigure</id>
+						<goals>
+							<goal>enforce</goal>
+						</goals>
+						<configuration>
+							<rules>
+								<bannedDependencies>
+									<searchTransitive>true</searchTransitive>
+									<excludes>
+										<exclude>org.springframework.boot:spring-boot-jackson2</exclude>
+										<exclude>org.springframework.boot:spring-boot-jackson2-test</exclude>
+										<exclude>org.springframework.boot:spring-boot-starter-jackson2</exclude>
+									</excludes>
+									<message>检测到 spring-boot-jackson2 自动装配模块进入依赖树。业务序列化已全面切换至 Jackson 3（JsonMapper），混入 Jackson 2 自动装配会产生双映射器 Bean 导致大整数转字符串、@MugsunView 视图过滤等约定静默失效。请执行 mvn dependency:tree 定位引入路径并排除（注意：com.fasterxml.jackson 系的库本身不在封禁范围，供 springdoc/minio 等中间件运行）。</message>
+								</bannedDependencies>
+							</rules>
+							<fail>true</fail>
+						</configuration>
+					</execution>
+					<execution>
+						<id>ban-bcprov-jdk15on</id>
+						<goals>
+							<goal>enforce</goal>
+						</goals>
+						<configuration>
+							<rules>
+								<bannedDependencies>
+									<searchTransitive>true</searchTransitive>
+									<excludes>
+										<exclude>org.bouncycastle:bcprov-jdk15on</exclude>
+										<exclude>org.bouncycastle:bcpkix-jdk15on</exclude>
+									</excludes>
+									<message>检测到遗留的 BouncyCastle jdk15on 依赖（bcprov-jdk15on / bcpkix-jdk15on）进入依赖树。它们与 jdk18on 是同一库的不同 JDK 基线构建（FQCN 相同），共存会导致密码学与国密实现受类路径顺序影响。请执行 mvn dependency:tree 定位引入路径并补充排除，统一使用 bc-jdk18on-bom 管理的 jdk18on 构件。</message>
+								</bannedDependencies>
+							</rules>
+							<fail>true</fail>
+						</configuration>
+					</execution>
+				</executions>
+			</plugin>
+		</plugins>
+	</build>
+
+	<!--
+		Release / Maven Central:
+		  mvn -Prelease clean deploy -DskipTests
+		Credentials via ~/.m2/settings.xml server id "central"
+		(or env CENTRAL_USERNAME / CENTRAL_PASSWORD wired by CI setup-java).
+		GPG via local agent or env GPG_PASSPHRASE. Do not put secrets in the POM.
+	-->
+	<profiles>
+		<profile>
+			<id>release</id>
+			<build>
+				<plugins>
+					<plugin>
+						<groupId>org.apache.maven.plugins</groupId>
+						<artifactId>maven-source-plugin</artifactId>
+						<version>${maven-source-plugin.version}</version>
+						<executions>
+							<execution>
+								<id>attach-sources</id>
+								<goals>
+									<goal>jar-no-fork</goal>
+								</goals>
+							</execution>
+						</executions>
+					</plugin>
+					<plugin>
+						<groupId>org.apache.maven.plugins</groupId>
+						<artifactId>maven-javadoc-plugin</artifactId>
+						<version>${maven-javadoc-plugin.version}</version>
+						<configuration>
+							<!-- JDK 21: enforce HTML/syntax/reference/accessibility while allowing sparse getters -->
+							<doclint>all,-missing</doclint>
+							<failOnError>true</failOnError>
+							<failOnWarnings>true</failOnWarnings>
+							<source>${java.version}</source>
+							<detectJavaApiLink>false</detectJavaApiLink>
+						</configuration>
+						<executions>
+							<execution>
+								<id>attach-javadocs</id>
+								<goals>
+									<goal>jar</goal>
+								</goals>
+							</execution>
+						</executions>
+					</plugin>
+					<plugin>
+						<groupId>org.apache.maven.plugins</groupId>
+						<artifactId>maven-gpg-plugin</artifactId>
+						<version>${maven-gpg-plugin.version}</version>
+						<executions>
+							<execution>
+								<id>sign-artifacts</id>
+								<phase>verify</phase>
+								<goals>
+									<goal>sign</goal>
+								</goals>
+							</execution>
+						</executions>
+						<configuration>
+							<!-- CI / headless: use loopback pinentry; passphrase from env when set -->
+							<gpgArguments>
+								<arg>--pinentry-mode</arg>
+								<arg>loopback</arg>
+							</gpgArguments>
+							<passphrase>${env.GPG_PASSPHRASE}</passphrase>
+						</configuration>
+					</plugin>
+					<plugin>
+						<groupId>org.sonatype.central</groupId>
+						<artifactId>central-publishing-maven-plugin</artifactId>
+						<version>${central-publishing.version}</version>
+						<extensions>true</extensions>
+						<configuration>
+							<publishingServerId>central</publishingServerId>
+							<autoPublish>true</autoPublish>
+							<!-- 仅等待 Central Portal 校验通过（同步至 repo1 可能超过插件默认 30 分钟等待上限；校验通过后由中央仓库异步完成发布） -->
+							<waitUntil>validated</waitUntil>
+						</configuration>
+					</plugin>
+				</plugins>
+			</build>
+		</profile>
+	</profiles>
+</project>

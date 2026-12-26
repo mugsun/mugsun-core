@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+	xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+	xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+	<modelVersion>4.0.0</modelVersion>
+
+	<parent>
+		<groupId>com.mugsun</groupId>
+		<artifactId>mugsun-core</artifactId>
+		<version>1.0.0</version>
+	</parent>
+
+	<artifactId>mugsun-starter-mybatis</artifactId>
+	<name>mugsun-starter-mybatis</name>
+	<description>持久层基座：MyBatis-Flex + 实体基类</description>
+
+	<dependencies>
+		<dependency>
+			<groupId>com.mugsun</groupId>
+			<artifactId>mugsun-core-tool</artifactId>
+			<version>${mugsun.version}</version>
+		</dependency>
+		<!-- 提供 DataSource 自动配置 + HikariCP，MyBatis-Flex 的 SqlSessionFactory 依赖 DataSource -->
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-jdbc</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>com.mybatis-flex</groupId>
+			<artifactId>mybatis-flex-spring-boot4-starter</artifactId>
+			<version>${mybatis-flex.version}</version>
+		</dependency>
+		<!-- 锁定 mybatis-spring 的版本（Spring Framework 7 要 4.x） -->
+		<dependency>
+			<groupId>org.mybatis</groupId>
+			<artifactId>mybatis-spring</artifactId>
+			<version>${mybatis-spring.version}</version>
+		</dependency>
+		<!-- 唯一约束冲突 → 400 的 @RestControllerAdvice 用；可选，非 Servlet Web 应用不装配（见 MugsunMybatisWebAutoConfiguration） -->
+		<dependency>
+			<groupId>org.springframework</groupId>
+			<artifactId>spring-webmvc</artifactId>
+			<optional>true</optional>
+		</dependency>
+		<dependency>
+			<groupId>jakarta.servlet</groupId>
+			<artifactId>jakarta.servlet-api</artifactId>
+			<optional>true</optional>
+		</dependency>
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-test</artifactId>
+			<scope>test</scope>
+		</dependency>
+		<!-- 测试用：与 starter-web 的 GlobalExceptionHandler 同时装配，验证本模块的处理优先 -->
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-webmvc</artifactId>
+			<scope>test</scope>
+		</dependency>
+		<dependency>
+			<groupId>com.mugsun</groupId>
+			<artifactId>mugsun-starter-web</artifactId>
+			<version>${mugsun.version}</version>
+			<scope>test</scope>
+		</dependency>
+	</dependencies>
+</project>

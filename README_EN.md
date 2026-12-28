@@ -1,9 +1,9 @@
 <div align="center">
-  <a href="https://docs.mugsun.com/en/">
+  <a href="https://mugsun.com/en/">
     <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="https://docs.mugsun.com/logo-dark.svg" />
-      <source media="(prefers-color-scheme: light)" srcset="https://docs.mugsun.com/logo.svg" />
-      <img src="https://docs.mugsun.com/logo.svg" alt="Mugsun" width="220" />
+      <source media="(prefers-color-scheme: dark)" srcset="https://mugsun.com/logo-dark.svg" />
+      <source media="(prefers-color-scheme: light)" srcset="https://mugsun.com/logo.svg" />
+      <img src="https://mugsun.com/logo.svg" alt="Mugsun" width="220" />
     </picture>
   </a>
 
@@ -23,9 +23,10 @@
   <p>
     <a href="./README.md">简体中文</a> · <strong>English</strong>
     &nbsp;&nbsp;|&nbsp;&nbsp;
-    <a href="https://docs.mugsun.com/en/core/">Docs</a> ·
+    <a href="https://mugsun.com/en/core/">Docs</a> ·
     <a href="#30-second-quick-start">30-Second Quick Start</a> ·
     <a href="https://central.sonatype.com/artifact/com.mugsun/mugsun-bom">Maven Central</a> ·
+    <a href="https://gitee.com/mugsun/mugsun-core">Gitee Mirror</a> ·
     <a href="./CHANGELOG.md">Changelog</a>
   </p>
 </div>
@@ -167,7 +168,7 @@ Every starter bean registers with `@ConditionalOnMissingBean` — declare your o
 <details>
 <summary>Advanced Reference: SM4-GCM API Transport Encryption (@ApiDecrypt / @ApiEncrypt)</summary>
 
-Annotate endpoints with `@ApiDecrypt` / `@ApiEncrypt` to decrypt request envelopes (`{"encryptData": "<ciphertext>"}`) and encrypt response `data` (`dataType = "ENCRYPT"`). Ciphertext layout is `base64(12-byte IV + ciphertext + 16-byte tag)`. Cross-language test vectors live in [api-crypto-vectors.json](./mugsun-starter-web/src/test/resources/crypto/api-crypto-vectors.json); see the [configuration reference](https://docs.mugsun.com/en/boot/configuration) for full details.
+Annotate endpoints with `@ApiDecrypt` / `@ApiEncrypt` to decrypt request envelopes (`{"encryptData": "<ciphertext>"}`) and encrypt response `data` (`dataType = "ENCRYPT"`). Ciphertext layout is `base64(12-byte IV + ciphertext + 16-byte tag)`. Cross-language test vectors live in [api-crypto-vectors.json](./mugsun-starter-web/src/test/resources/crypto/api-crypto-vectors.json); see the [configuration reference](https://mugsun.com/en/boot/configuration) for full details.
 
 | Property | Default | Notes |
 | --- | --- | --- |
@@ -230,7 +231,7 @@ ExcelUtil.export(response, "books", "Sheet1", rows, BookRow.class);
 | **[mugsun-core](https://github.com/mugsun/mugsun-core)** | **`v1.0.0`** | **Maven Central foundation (BOM + zero-Spring core tool + 16 Spring Boot 4 starters)** |
 | [mugsun-track](https://github.com/mugsun/mugsun-track) | `v1.0.0` | Self-hosted browser analytics SDK (`@mugsun/track-web`: events, Web Vitals, errors & replay) |
 | [mugsun-uniappx-ui](https://github.com/mugsun/mugsun-uniappx-ui) | `v1.0.3` | Native uni-app x Vapor UI library for 5 platforms (151 components + 9 scene templates) |
-| [mugsun-docs](https://github.com/mugsun/mugsun-docs) | `v1.0.0` | Bilingual documentation site [docs.mugsun.com](https://docs.mugsun.com/en/) & `llms.txt` source |
+| [mugsun-docs](https://github.com/mugsun/mugsun-docs) | `v1.0.0` | Bilingual documentation site [mugsun.com](https://mugsun.com/en/) & `llms.txt` source |
 | [mugsun-skills](https://github.com/mugsun/mugsun-skills) | `v1.0.0` | 11 Agent Skills for AI coding workflows (planning, design, SQL migrations, TDD, patrol & review) |
 
 > ⭐ **100% MIT open source — no paywalls, no encrypted bundles.** If Mugsun saves your team engineering time, give the repository a **Star** or open an [Issue](https://github.com/mugsun/mugsun-core/issues) with feedback and feature requests.

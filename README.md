@@ -1,9 +1,9 @@
 <div align="center">
-  <a href="https://docs.mugsun.com/">
+  <a href="https://mugsun.com/">
     <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="https://docs.mugsun.com/logo-dark.svg" />
-      <source media="(prefers-color-scheme: light)" srcset="https://docs.mugsun.com/logo.svg" />
-      <img src="https://docs.mugsun.com/logo.svg" alt="Mugsun" width="220" />
+      <source media="(prefers-color-scheme: dark)" srcset="https://mugsun.com/logo-dark.svg" />
+      <source media="(prefers-color-scheme: light)" srcset="https://mugsun.com/logo.svg" />
+      <img src="https://mugsun.com/logo.svg" alt="Mugsun" width="220" />
     </picture>
   </a>
 
@@ -23,9 +23,10 @@
   <p>
     <strong>简体中文</strong> · <a href="./README_EN.md">English</a>
     &nbsp;&nbsp;|&nbsp;&nbsp;
-    <a href="https://docs.mugsun.com/core/">文档</a> ·
+    <a href="https://mugsun.com/core/">文档</a> ·
     <a href="#30-秒快速开始">30 秒快速开始</a> ·
     <a href="https://central.sonatype.com/artifact/com.mugsun/mugsun-bom">Maven Central</a> ·
+    <a href="https://gitee.com/mugsun/mugsun-core">Gitee 镜像</a> ·
     <a href="./CHANGELOG.md">更新日志</a>
   </p>
 </div>
@@ -167,7 +168,7 @@ flowchart LR
 <details>
 <summary>进阶能力速查：SM4-GCM 接口加解密（@ApiDecrypt / @ApiEncrypt）</summary>
 
-在接口上标注 `@ApiDecrypt` / `@ApiEncrypt` 即可自动加解密请求体（`{"encryptData": "<密文>"}`）与响应 `data`（`dataType = "ENCRYPT"`），密文格式为 `base64(12 字节 IV + 密文 + 16 字节标签)`。跨端测试向量见 [api-crypto-vectors.json](./mugsun-starter-web/src/test/resources/crypto/api-crypto-vectors.json)，完整参数见[配置参考](https://docs.mugsun.com/boot/configuration)。
+在接口上标注 `@ApiDecrypt` / `@ApiEncrypt` 即可自动加解密请求体（`{"encryptData": "<密文>"}`）与响应 `data`（`dataType = "ENCRYPT"`），密文格式为 `base64(12 字节 IV + 密文 + 16 字节标签)`。跨端测试向量见 [api-crypto-vectors.json](./mugsun-starter-web/src/test/resources/crypto/api-crypto-vectors.json)，完整参数见[配置参考](https://mugsun.com/boot/configuration)。
 
 | 配置项 | 默认值 | 说明 |
 | --- | --- | --- |
@@ -230,7 +231,7 @@ ExcelUtil.export(response, "图书", "Sheet1", rows, BookRow.class);
 | **[mugsun-core](https://github.com/mugsun/mugsun-core)** | **`v1.0.0`** | **Maven Central 公共基座（BOM + 零 Spring 工具包 + 16 个 Spring Boot 4 Starter）** |
 | [mugsun-track](https://github.com/mugsun/mugsun-track) | `v1.0.0` | 自托管浏览器埋点 SDK（`@mugsun/track-web`，行为、Web Vitals、错误与会话回放） |
 | [mugsun-uniappx-ui](https://github.com/mugsun/mugsun-uniappx-ui) | `v1.0.3` | 原生 uni-app x 蒸汽模式五端 UI 组件库（151 个组件 + 9 套场景模板） |
-| [mugsun-docs](https://github.com/mugsun/mugsun-docs) | `v1.0.0` | 双语文档站 [docs.mugsun.com](https://docs.mugsun.com/) 与 `llms.txt` 源码 |
+| [mugsun-docs](https://github.com/mugsun/mugsun-docs) | `v1.0.0` | 双语文档站 [mugsun.com](https://mugsun.com/) 与 `llms.txt` 源码 |
 | [mugsun-skills](https://github.com/mugsun/mugsun-skills) | `v1.0.0` | 11 套 Agent Skills 工程化协作技能包（规划、设计、多库迁移、TDD、巡检与审查） |
 
 > ⭐ **100% MIT 开源，无加密包、无商业墙。** 如果这个项目帮你的团队省下了搭建与踩坑时间，欢迎点亮右上角的 **Star**，或在 [Issues](https://github.com/mugsun/mugsun-core/issues) 提出建议与需求。

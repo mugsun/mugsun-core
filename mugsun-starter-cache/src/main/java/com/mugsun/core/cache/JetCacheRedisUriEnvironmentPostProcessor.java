@@ -3,8 +3,8 @@ package com.mugsun.core.cache;
 import org.apache.commons.logging.Log;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.EnvironmentPostProcessor;
+import org.springframework.boot.context.config.ConfigDataEnvironmentPostProcessor;
 import org.springframework.boot.logging.DeferredLogFactory;
-import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.core.env.ConfigurableEnvironment;
 import org.springframework.core.env.MapPropertySource;
@@ -26,11 +26,12 @@ import java.util.Map;
  *   <caption>JetCache Redis URI 分量优先级</caption>
  *   <tr><th>分量</th><th>优先级（从高到低）</th></tr>
  *   <tr><td>host</td><td>{@code spring.data.redis.host} → {@code MUGSUN_REDIS_HOST} → {@code REDIS_HOST}</td></tr>
- *   <tr><td>password</td><td>{@code spring.data.redis.password} → {@code REDIS_PASSWORD}（空白视为无口令）</td></tr>
+ *   <tr><td>password</td><td>{@code spring.data.redis.password} → {@code MUGSUN_REDIS_PASSWORD}
+ *       → {@code REDIS_PASSWORD}（空白视为无口令）</td></tr>
  *   <tr><td>port</td><td>{@code spring.data.redis.port} → {@code MUGSUN_REDIS_PORT} → {@code REDIS_PORT}
  *       → {@code mugsun.cache.default-redis-port}（默认 6379）</td></tr>
- *   <tr><td>database</td><td>{@code spring.data.redis.database} → {@code REDIS_DB}
- *       → {@code mugsun.cache.default-redis-database}（默认 0）</td></tr>
+ *   <tr><td>database</td><td>{@code spring.data.redis.database} → {@code MUGSUN_REDIS_DATABASE}
+ *       → {@code REDIS_DB} → {@code mugsun.cache.default-redis-database}（默认 0）</td></tr>
  * </table>
  *
  * <p>合成的属性源插在 {@code systemEnvironment} 之后：覆盖 application-*.yml 里可能存在的裸拼口令 uri，
@@ -45,10 +46,11 @@ import java.util.Map;
  * port/database 非法 → 拒。{@code mugsun.cache.enabled=false} 或 {@code mugsun.cache.uri-synthesis-enabled=false}
  * 时整段跳过（含核对），后者风险见 {@link MugsunCacheProperties}。
  *
- * <p>排序：{@code @Order(HIGHEST_PRECEDENCE + 1)}，紧跟开发兜底后处理器之后——兜底若已把 type 切成 mock，
- * 本处理器必须看到并跳过，所以两者的相对顺序是语义的一部分，不要调换。
+ * <p>排序：{@code @Order(ConfigDataEnvironmentPostProcessor.ORDER + 2)}，位于 {@link ConfigDataEnvironmentPostProcessor}
+ * 与开发兜底后处理器之后——既能读取 {@code application*.yml} 里的 {@code spring.data.redis.*}，
+ * 也能在兜底已把 type 切成 mock 时及时跳过，两者的相对顺序是语义的一部分，不要调换。
  */
-@Order(Ordered.HIGHEST_PRECEDENCE + 1)
+@Order(ConfigDataEnvironmentPostProcessor.ORDER + 2)
 public class JetCacheRedisUriEnvironmentPostProcessor implements EnvironmentPostProcessor {
 
 	static final String SOURCE = "mugsunJetCacheRedisUri";
@@ -80,12 +82,12 @@ public class JetCacheRedisUriEnvironmentPostProcessor implements EnvironmentPost
 		Resolved host = firstResolved(env,
 			"spring.data.redis.host", "MUGSUN_REDIS_HOST", "REDIS_HOST");
 		Resolved password = firstResolved(env,
-			"spring.data.redis.password", "REDIS_PASSWORD");
+			"spring.data.redis.password", "MUGSUN_REDIS_PASSWORD", "REDIS_PASSWORD");
 
 		// 口令占位未解析 → 禁止当空口令合成无 AUTH URI（连上去也是连错：无口令库八成不存在或不是目标库）
 		if (password.unresolved) {
 			throw new IllegalStateException(
-				"Redis 口令占位符未解析（spring.data.redis.password / REDIS_PASSWORD），"
+				"Redis 口令占位符未解析（spring.data.redis.password / MUGSUN_REDIS_PASSWORD / REDIS_PASSWORD），"
 					+ "已拒绝合成 jetcache uri（禁止按空口令降级）");
 		}
 
@@ -112,6 +114,7 @@ public class JetCacheRedisUriEnvironmentPostProcessor implements EnvironmentPost
 			"6379"));
 		int database = parseDatabase(firstNonBlank(
 			optional(env, "spring.data.redis.database"),
+			optional(env, "MUGSUN_REDIS_DATABASE"),
 			optional(env, "REDIS_DB"),
 			optional(env, "mugsun.cache.default-redis-database"),
 			"0"));

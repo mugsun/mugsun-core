@@ -2,10 +2,15 @@ package com.mugsun.core.cache;
 
 import org.apache.commons.logging.LogFactory;
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.context.config.ConfigDataEnvironmentPostProcessor;
+import org.springframework.core.annotation.AnnotationAwareOrderComparator;
+import org.springframework.core.annotation.OrderUtils;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.env.StandardEnvironment;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -152,5 +157,103 @@ class JetCacheRedisUriEnvironmentPostProcessorTest {
 		assertThatThrownBy(() -> processor.postProcessEnvironment(env, null))
 			.isInstanceOf(IllegalStateException.class)
 			.hasMessageContaining("port");
+	}
+
+	@Test
+	void runsAfterConfigDataAndAfterDevFallback() {
+		// 必须排在 ConfigDataEnvironmentPostProcessor 之后，才能读到 application*.yml 中的 spring.data.redis.*；
+		// 且紧跟 JetCacheDevFallbackEnvironmentPostProcessor 之后，看到 mock 时跳过合成。
+		int configDataOrder = ConfigDataEnvironmentPostProcessor.ORDER;
+		Integer devFallbackOrder = OrderUtils.getOrder(JetCacheDevFallbackEnvironmentPostProcessor.class);
+		Integer uriOrder = OrderUtils.getOrder(JetCacheRedisUriEnvironmentPostProcessor.class);
+
+		assertThat(devFallbackOrder).isNotNull().isGreaterThan(configDataOrder);
+		assertThat(uriOrder).isNotNull().isGreaterThan(devFallbackOrder);
+
+		List<Object> ordered = new ArrayList<>(List.of(
+			processor,
+			new JetCacheDevFallbackEnvironmentPostProcessor(
+				LogFactory.getLog(JetCacheDevFallbackEnvironmentPostProcessor.class)),
+			(org.springframework.core.Ordered) () -> ConfigDataEnvironmentPostProcessor.ORDER));
+		AnnotationAwareOrderComparator.sort(ordered);
+		assertThat(ordered.get(1)).isInstanceOf(JetCacheDevFallbackEnvironmentPostProcessor.class);
+		assertThat(ordered.get(2)).isInstanceOf(JetCacheRedisUriEnvironmentPostProcessor.class);
+	}
+
+	@Test
+	void synthesizesUriFromMugsunRedisEnvVars() {
+		// 仅通过 MUGSUN_REDIS_* 环境变量配置（未配 spring.data.redis.* 与 REDIS_*）时必须正确合成含口令 URI
+		StandardEnvironment env = envWithoutSystemSources(Map.of(
+			"MUGSUN_REDIS_HOST", "cache.dev.local",
+			"MUGSUN_REDIS_PORT", "16379",
+			"MUGSUN_REDIS_PASSWORD", "m@g/s%un",
+			"MUGSUN_REDIS_DATABASE", "3",
+			"jetcache.remote.default.type", "redis.lettuce"));
+		processor.postProcessEnvironment(env, null);
+		String uri = env.getProperty("jetcache.remote.default.uri");
+		assertThat(uri).isEqualTo("redis://:m%40g%2Fs%25un@cache.dev.local:16379/3");
+		JetCacheRedisUri.assertRoundTrip(uri, "cache.dev.local", 16379, "m@g/s%un", 3);
+	}
+
+	@Test
+	void mugsunRedisPasswordAndDatabaseTakePrecedenceOverLegacyRedisEnv() {
+		StandardEnvironment env = envWithoutSystemSources(Map.of(
+			"MUGSUN_REDIS_HOST", "mugsun-host",
+			"REDIS_HOST", "legacy-host",
+			"MUGSUN_REDIS_PORT", "6380",
+			"REDIS_PORT", "6381",
+			"MUGSUN_REDIS_PASSWORD", "mugsun@pw",
+			"REDIS_PASSWORD", "legacy@pw",
+			"MUGSUN_REDIS_DATABASE", "3",
+			"REDIS_DB", "7",
+			"jetcache.remote.default.type", "redis.lettuce"));
+		processor.postProcessEnvironment(env, null);
+		assertThat(env.getProperty("jetcache.remote.default.uri"))
+			.isEqualTo("redis://:mugsun%40pw@mugsun-host:6380/3");
+	}
+
+	@Test
+	void legacyRedisPasswordAndDbRemainCompatibleWhenMugsunEnvAbsent() {
+		StandardEnvironment env = envWithoutSystemSources(Map.of(
+			"REDIS_HOST", "legacy-host",
+			"REDIS_PORT", "6381",
+			"REDIS_PASSWORD", "legacy#pw",
+			"REDIS_DB", "6",
+			"jetcache.remote.default.type", "redis.lettuce"));
+		processor.postProcessEnvironment(env, null);
+		assertThat(env.getProperty("jetcache.remote.default.uri"))
+			.isEqualTo("redis://:legacy%23pw@legacy-host:6381/6");
+	}
+
+	@Test
+	void failsFastWhenMugsunRedisPasswordSetButHostMissing() {
+		StandardEnvironment env = envWithoutSystemSources(Map.of(
+			"MUGSUN_REDIS_PASSWORD", "dev-secret@1"));
+		assertThatThrownBy(() -> processor.postProcessEnvironment(env, null))
+			.isInstanceOf(IllegalStateException.class)
+			.hasMessageContaining("host")
+			.hasMessageNotContaining("dev-secret");
+		assertThat(env.getPropertySources().contains(JetCacheRedisUriEnvironmentPostProcessor.SOURCE)).isFalse();
+	}
+
+	@Test
+	void synthesizesDevYmlWithOnlyMugsunRedisPasswordInSystemEnv() {
+		// 复现 dev 场景：application.yml 已由 ConfigData 加载，环境变量仅设 MUGSUN_REDIS_PASSWORD
+		StandardEnvironment env = new StandardEnvironment();
+		env.getPropertySources().remove(StandardEnvironment.SYSTEM_PROPERTIES_PROPERTY_SOURCE_NAME);
+		env.getPropertySources().replace(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME,
+			new MapPropertySource(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME,
+				Map.of("MUGSUN_REDIS_PASSWORD", "dev@pw/1")));
+		env.getPropertySources().addLast(new MapPropertySource("applicationConfig", Map.of(
+			"spring.data.redis.host", "${MUGSUN_REDIS_HOST:localhost}",
+			"spring.data.redis.port", "${MUGSUN_REDIS_PORT:6379}",
+			"spring.data.redis.password", "${MUGSUN_REDIS_PASSWORD:}",
+			"spring.data.redis.database", "3",
+			"jetcache.remote.default.type", "redis.lettuce",
+			"jetcache.remote.default.uri", "redis://${MUGSUN_REDIS_HOST:localhost}:${MUGSUN_REDIS_PORT:6379}/3")));
+
+		processor.postProcessEnvironment(env, null);
+		assertThat(env.getProperty("jetcache.remote.default.uri"))
+			.isEqualTo("redis://:dev%40pw%2F1@localhost:6379/3");
 	}
 }

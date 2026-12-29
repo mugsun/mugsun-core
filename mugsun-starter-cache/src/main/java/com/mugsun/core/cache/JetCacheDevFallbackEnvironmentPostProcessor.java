@@ -3,8 +3,8 @@ package com.mugsun.core.cache;
 import org.apache.commons.logging.Log;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.EnvironmentPostProcessor;
+import org.springframework.boot.context.config.ConfigDataEnvironmentPostProcessor;
 import org.springframework.boot.logging.DeferredLogFactory;
-import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.core.env.ConfigurableEnvironment;
 import org.springframework.core.env.Environment;
@@ -35,14 +35,15 @@ import java.util.Set;
  * {@code mugsun.cache.enabled=false} 时整段跳过。本处理器仅负责 JetCache remote 兜底；
  * 验证码、会话、分布式锁等组件的进程内兜底由各自模块独立管理，避免缓存模块反向耦合业务属性。
  *
- * <p>排序 {@code @Order(HIGHEST_PRECEDENCE)}：必须跑在 {@link JetCacheRedisUriEnvironmentPostProcessor} 之前，
+ * <p>排序 {@code @Order(ConfigDataEnvironmentPostProcessor.ORDER + 1)}：紧跟 {@link ConfigDataEnvironmentPostProcessor}
+ * 之后（确保已加载 {@code application*.yml} 与 active profiles），且必须跑在 {@link JetCacheRedisUriEnvironmentPostProcessor} 之前，
  * 先把 type 切成 mock、后者看到 mock 后跳过 uri 合成；顺序反过来会先合成一个连不上的 uri 再兜底，行为不一致。
  *
  * <p>探测地址口径与 uri 合成一致：host 取 {@code spring.data.redis.host} → {@code MUGSUN_REDIS_HOST} →
  * {@code REDIS_HOST} → {@code localhost}；port 取 {@code spring.data.redis.port} → {@code MUGSUN_REDIS_PORT} →
  * {@code REDIS_PORT} → {@code mugsun.cache.default-redis-port}（默认 6379）。占位未解析按「探测不到」处理（非生产下切 mock）。
  */
-@Order(Ordered.HIGHEST_PRECEDENCE)
+@Order(ConfigDataEnvironmentPostProcessor.ORDER + 1)
 public class JetCacheDevFallbackEnvironmentPostProcessor implements EnvironmentPostProcessor {
 
 	static final String SOURCE = "mugsunJetCacheDevFallback";

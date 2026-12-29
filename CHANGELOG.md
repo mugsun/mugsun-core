@@ -4,6 +4,15 @@
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循
 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [Unreleased]
+
+### 修复
+
+- `mugsun-starter-cache`：将 JetCache 环境后处理器顺序移至
+  `ConfigDataEnvironmentPostProcessor` 之后，补齐
+  `MUGSUN_REDIS_PASSWORD` 与 `MUGSUN_REDIS_DATABASE` 环境变量兜底，
+  修复带口令 Redis 场景合成 URI 漏口令导致的 `NOAUTH` 故障
+
 ## [1.0.0] - 2026-12-26
 
 首个 `1.0.0` 正式发布版本，基于 JDK 21、Spring Boot 4.1.3 与 Jackson 3，

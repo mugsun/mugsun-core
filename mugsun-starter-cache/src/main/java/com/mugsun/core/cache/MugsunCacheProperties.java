@@ -16,7 +16,8 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * </ul>
  *
  * <p>Redis 连接本身的分字段配置仍只有一份真源：{@code spring.data.redis.host/port/password/database}
- * （可再由 {@code MUGSUN_REDIS_HOST/REDIS_HOST}、{@code REDIS_PASSWORD}、{@code MUGSUN_REDIS_PORT/REDIS_PORT}、{@code REDIS_DB}
+ * （可再由 {@code MUGSUN_REDIS_HOST/REDIS_HOST}、{@code MUGSUN_REDIS_PASSWORD/REDIS_PASSWORD}、
+ * {@code MUGSUN_REDIS_PORT/REDIS_PORT}、{@code MUGSUN_REDIS_DATABASE/REDIS_DB}
  * 环境变量兜底，优先级链见 {@link JetCacheRedisUriEnvironmentPostProcessor} 类注释）。JetCache 的
  * {@code jetcache.remote.default.uri} 由本 starter 在启动时合成，应用不要手拼含口令的 uri。
  */
@@ -47,7 +48,7 @@ public class MugsunCacheProperties {
 
 	/**
 	 * 合成 uri 时 Redis 库号（database）的兜底值，默认 {@code 0}。
-	 * 优先级：{@code spring.data.redis.database} &gt; {@code REDIS_DB} &gt; 本项。
+	 * 优先级：{@code spring.data.redis.database} &gt; {@code MUGSUN_REDIS_DATABASE} &gt; {@code REDIS_DB} &gt; 本项。
 	 * 注意多应用共用一个 Redis 时用库号隔离（如 JetCache 用 3、业务用 0），不要靠猜——yml 里显式写
 	 * {@code spring.data.redis.database} 后本兜底基本用不上。
 	 */

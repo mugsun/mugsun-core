@@ -9,7 +9,7 @@
 
   <h1>mugsun-core</h1>
 
-  <p><strong>零侵入的 JDK 21 + Spring Boot 4 + Jackson 3 企业级公共基座：1 个 BOM、1 个零 Spring 工具包与 16 个模块化 Starter，已发布至 Maven Central。</strong></p>
+  <p><strong>零侵入的 JDK 21 + Spring Boot 4 + Jackson 3 企业级公共基座：1 个 BOM、1 个零 Spring 工具包与 17 个模块化 Starter，已发布至 Maven Central。</strong></p>
 
   <p>
     <a href="https://central.sonatype.com/artifact/com.mugsun/mugsun-bom"><img src="https://img.shields.io/maven-central/v/com.mugsun/mugsun-bom?style=flat-square&logo=apachemaven&logoColor=white&label=Maven%20Central&color=1d84ff" alt="Maven Central" /></a>
@@ -43,7 +43,7 @@
     <dependency>
       <groupId>com.mugsun</groupId>
       <artifactId>mugsun-bom</artifactId>
-      <version>1.0.0</version>
+      <version>1.1.0</version>
       <type>pom</type>
       <scope>import</scope>
     </dependency>
@@ -122,14 +122,14 @@ mvn -B clean install -DskipTests
 
 </details>
 
-## 架构分层与 18 个模块
+## 架构分层与 19 个模块
 
 ```mermaid
 flowchart LR
     app["你的应用 (Spring Boot 4)"]
-    bom["mugsun-bom (18 模块 + 第三方基线)"]
+    bom["mugsun-bom (19 模块 + 第三方基线)"]
     web["mugsun-starter-web (Web / 安全 / Jackson 3)"]
-    data["数据与消息 (mybatis / cache / lock / mq / tx)"]
+    data["数据与消息 (mybatis / datasource / cache / lock / mq / tx)"]
     cloud["云原生与观测 (trace / observability / http / cloud)"]
     tool["mugsun-core-tool (零 Spring 内核 SPI)"]
 
@@ -146,7 +146,7 @@ flowchart LR
 
 | 分组 | Maven 构件 (`com.mugsun:*`) | 核心能力 |
 | --- | --- | --- |
-| **核心与 BOM** | `mugsun-bom` | 锁定全仓 18 模块及 Jackson 3/2、MyBatis-Flex、Sa-Token、Spring Cloud、Resilience4j 等安全基线 |
+| **核心与 BOM** | `mugsun-bom` | 锁定全仓 19 模块及 Jackson 3/2、MyBatis-Flex、Sa-Token、Spring Cloud、Resilience4j 等安全基线 |
 | | `mugsun-core-tool` | 零 Spring 依赖内核：统一返回 `R`、`ResultCode`、业务异常、防成环 `TreeUtil` 及上下文/批量查找 SPI |
 | **Web 与安全** | `mugsun-starter-web` | 全局异常处理、Jackson 3 大整数安全序列化、`@MugsunView` 四级视图过滤、Sa-Token 鉴权与 SM4-GCM 加解密 |
 | | `mugsun-starter-i18n` | 零配置 `Accept-Language` 响应文案翻译，支持 `i18n/*.properties`、`MessageProvider` 及 WebFlux |
@@ -154,6 +154,7 @@ flowchart LR
 | | `mugsun-starter-excel` | 基于 FastExcel 的流式导入导出工具 `ExcelUtil` 与 `ExcelRowHook` 行级钩子 |
 | | `mugsun-starter-holidays` | 中国法定节假日与调休工作日历 `HolidayCalendar`，支持 YAML 配置与动态覆写 |
 | **数据与消息** | `mugsun-starter-mybatis` | MyBatis-Flex 自动装配、雪花主键/逻辑删除 `BaseEntity` 与多库唯一约束冲突转换 |
+| | `mugsun-starter-datasource` | 声明式 `@ReadOnly` 读写分离、写后即读主库粘滞、副本主动探活/复制延迟熔断与突发断连主库重试 |
 | | `mugsun-starter-cache` | JetCache Redis URI 自动合成、非生产无 Redis 自动降级与 `RedisScanSupport` 分批扫描 |
 | | `mugsun-starter-lock` | `@DistributedLock` 与 `LockTemplate` 分布式锁，支持 Redis 自动续期与单机降级 |
 | | `mugsun-starter-mq` | 统一消息门面（默认关闭）：本地分发、Redis Stream 消费组（重试/死信/`XCLAIM`）与集群广播 |
@@ -216,9 +217,9 @@ ExcelUtil.export(response, "图书", "Sheet1", rows, BookRow.class);
 
 ## 工程保障与技术基线
 
-- **确定性技术基线（`1.0.0`）**：JDK `21` · Spring Boot `4.1.3` · Jackson 3（`3.1.8`，业务主线）+ Jackson 2 BOM（`2.21.8`，中间件兼容）· Spring Cloud `2025.1.5` · Spring Cloud Alibaba `2025.1.0.0` · Nacos `3.2.4` · MyBatis-Flex `1.11.8` · Sa-Token `1.46.0` · Resilience4j `2.4.0` · jqwik `1.9.3`。
+- **确定性技术基线（`1.1.0`）**：JDK `21` · Spring Boot `4.1.4` · Jackson 3（`3.1.9`，业务主线）+ Jackson 2 BOM（`2.21.9`，中间件兼容）· Spring Cloud `2025.1.5` · Spring Cloud Alibaba `2025.1.0.0` · Nacos `3.2.4` · MyBatis-Flex `1.11.8` · Sa-Token `1.46.0` · Resilience4j `2.4.0` · jqwik `1.9.3`。
 - **构建期 Enforcer 零冲突守卫**：根 `pom.xml` 强制拦截传递引入的 `spring-boot-jackson2*` 自动装配（防止双映射器破坏大整数保护与 `@MugsunView`）及旧版 `bcprov-jdk15on` / `bcpkix-jdk15on`，并前置收敛上游传递依赖安全版本。
-- **534+ 单元与属性测试**：覆盖全仓 17 个代码模块的 JUnit 5 与 jqwik 属性测试，配合 Testcontainers 真实 Redis / PostgreSQL 集成基座。
+- **570+ 单元与属性测试**：覆盖全仓 18 个代码模块的 JUnit 5 与 jqwik 属性测试，配合 Testcontainers 真实 Redis / PostgreSQL 集成基座。
 - **TLA+ 形式化验证 Outbox 不变量**：`mugsun-starter-tx` 本地消息表状态机（[OutboxStateMachine.tla](./mugsun-starter-tx/src/test/resources/tla/OutboxStateMachine.tla)）经 TLC 穷举检验并发抢占、进程崩溃、租约过期与重复投递下的 `NoLostEvent` 与 `AtMostOnceSideEffect`。
 - **严格发布门禁（`-Prelease`）**：强制执行 JDK 21 Javadoc `doclint=all,-missing` 且警告即失败（`failOnWarnings=true`），CI 集成 `gitleaks` 密钥扫描与工作流哈希钉死校验。
 
@@ -228,7 +229,7 @@ ExcelUtil.export(response, "图书", "Sheet1", rows, BookRow.class);
 | --- | --- | --- |
 | [mugsun-boot](https://github.com/mugsun/mugsun-boot) | `v1.0.0` | Spring Boot 4 模块化后端（权限、多租户、工作流、埋点、GIS、AI，六库方言） |
 | [mugsun-pc](https://github.com/mugsun/mugsun-pc) | `v1.0.0` | Vue 3.5 + Vite 7 + Element Plus 管理后台，动态菜单权限与亮暗双主题 |
-| **[mugsun-core](https://github.com/mugsun/mugsun-core)** | **`v1.0.0`** | **Maven Central 公共基座（BOM + 零 Spring 工具包 + 16 个 Spring Boot 4 Starter）** |
+| **[mugsun-core](https://github.com/mugsun/mugsun-core)** | **`v1.1.0`** | **Maven Central 公共基座（BOM + 零 Spring 工具包 + 17 个 Spring Boot 4 Starter）** |
 | [mugsun-track](https://github.com/mugsun/mugsun-track) | `v1.0.0` | 自托管浏览器埋点 SDK（`@mugsun/track-web`，行为、Web Vitals、错误与会话回放） |
 | [mugsun-uniappx-ui](https://github.com/mugsun/mugsun-uniappx-ui) | `v1.0.3` | 原生 uni-app x 蒸汽模式五端 UI 组件库（151 个组件 + 9 套场景模板） |
 | [mugsun-docs](https://github.com/mugsun/mugsun-docs) | `v1.0.0` | 双语文档站 [mugsun.com](https://mugsun.com/) 与 `llms.txt` 源码 |

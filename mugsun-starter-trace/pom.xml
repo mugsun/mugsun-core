@@ -7,7 +7,7 @@
 	<parent>
 		<groupId>com.mugsun</groupId>
 		<artifactId>mugsun-core</artifactId>
-		<version>1.0.0</version>
+		<version>1.1.0</version>
 	</parent>
 
 	<artifactId>mugsun-starter-trace</artifactId>
@@ -66,6 +66,11 @@
 		<dependency>
 			<groupId>org.springframework.boot</groupId>
 			<artifactId>spring-boot-starter-test</artifactId>
+			<scope>test</scope>
+		</dependency>
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-micrometer-observation</artifactId>
 			<scope>test</scope>
 		</dependency>
 	</dependencies>

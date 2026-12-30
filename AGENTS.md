@@ -4,7 +4,7 @@
 
 ## 仓库是什么
 
-mugsun 的基础库：BOM 加核心工具与 16 个 Spring Boot Starter（共 18 个模块），发布到 Maven Central。当前版本 `1.0.0`（基于 Spring Boot 4 + Jackson 3 + JDK 21），[mugsun-boot](https://github.com/mugsun/mugsun-boot) 依赖本仓构件。下游需要使用本地未发布改动时，先在本仓执行 `mvn -B install` 安装到本地仓库。**业务代码不放这里**，放在 mugsun-boot。
+mugsun 的基础库：BOM 加核心工具与 17 个 Spring Boot Starter（共 19 个模块），发布到 Maven Central。当前版本 `1.1.0`（基于 Spring Boot 4.1.4 + Jackson 3 + JDK 21），[mugsun-boot](https://github.com/mugsun/mugsun-boot) 依赖本仓构件。下游需要使用本地未发布改动时，先在本仓执行 `mvn -B install` 安装到本地仓库。**业务代码不放这里**，放在 mugsun-boot。
 
 | 模块 | 包 | 内容 |
 | --- | --- | --- |
@@ -12,6 +12,7 @@ mugsun 的基础库：BOM 加核心工具与 16 个 Spring Boot Starter（共 18
 | `mugsun-core-tool` | `com.mugsun.core.tool` | `api.R` / `api.ResultCode`，`exception.ServiceException` / `ForbiddenException`，`tree.TreeUtil` / `INode`，`context.UserContextHolder` / `TenantContextHolder`，`spi.BatchLookupSpi` |
 | `mugsun-starter-web` | `com.mugsun.core.web` | `handler.GlobalExceptionHandler`，`crypto.*`，`jackson.*`（Jackson 3 `SafeNumberModule`、`Jackson3ContractCustomizer`、`SerializationPipelineVerifier`、`@MugsunView`），`config.MugsunWebAutoConfiguration` |
 | `mugsun-starter-mybatis` | `com.mugsun.core.mybatis` | `base.BaseEntity`，`web.DuplicateKeyExceptionHandler`，`config.MugsunMybatisWebAutoConfiguration` |
+| `mugsun-starter-datasource` | `com.mugsun.core.datasource` | `ReadOnly`、`ReadOnlyContext`、`ReadOnlyReplicaAspect`、`ReadReplicaProperties`、`ReadReplicaHealthTracker`、`WriteStickyTracker`、`TenantDataSourceResolver`、`WriteStickyActorResolver`、`web.WriteStickyFilter`、`config.MugsunDatasourceAutoConfiguration` |
 | `mugsun-starter-lock` | `com.mugsun.core.lock` | `annotation.DistributedLock`，`template.LockTemplate` / `LockHandle`，`client.LockClient`（`RedisLockClient` / `LocalLockClient`），`exception.LockFailedException`，`config.MugsunLockAutoConfiguration` |
 | `mugsun-starter-i18n` | `com.mugsun.core.i18n` | `message.I18n` / `MessageTranslator`，`source.MugsunMessageSource` / `MessageBundles` / `MessageProvider`，`locale.LocaleNegotiator`，`web.TranslateResponseAdvice` / `AcceptLanguageLocaleResolver` / `LocaleContextFilter`，`config.MugsunI18nAutoConfiguration` |
 | `mugsun-starter-mq` | `com.mugsun.core.mq` | `annotation.MqListener`，`message.MqMessage`，`template.MqTemplate`，`transport.MqTransport`（`LocalMqTransport` / `RedisStreamMqTransport`），`broadcast.MqBroadcaster`，`config.MugsunMqAutoConfiguration`（默认关闭） |
@@ -89,6 +90,7 @@ mugsun 的基础库：BOM 加核心工具与 16 个 Spring Boot Starter（共 18
 | Excel | `com.mugsun.core.excel.ExcelUtil`（`mugsun-starter-excel`） |
 | 加解密注解 | `com.mugsun.core.web.crypto.ApiEncrypt` / `ApiDecrypt` |
 | 分布式锁 | `com.mugsun.core.lock.annotation.DistributedLock` / `com.mugsun.core.lock.template.LockTemplate` |
+| 读写分离 | `com.mugsun.core.datasource.ReadOnly` / `com.mugsun.core.datasource.ReadOnlyContext` |
 | 多语言取文案 | `com.mugsun.core.i18n.message.I18n` |
 
 ## 测试与构建

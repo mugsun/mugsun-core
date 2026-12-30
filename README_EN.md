@@ -9,7 +9,7 @@
 
   <h1>mugsun-core</h1>
 
-  <p><strong>Zero-intrusion shared kernel for JDK 21 + Spring Boot 4 + Jackson 3: 1 BOM, 1 zero-Spring core library, and 16 modular starters on Maven Central.</strong></p>
+  <p><strong>Zero-intrusion shared kernel for JDK 21 + Spring Boot 4 + Jackson 3: 1 BOM, 1 zero-Spring core library, and 17 modular starters on Maven Central.</strong></p>
 
   <p>
     <a href="https://central.sonatype.com/artifact/com.mugsun/mugsun-bom"><img src="https://img.shields.io/maven-central/v/com.mugsun/mugsun-bom?style=flat-square&logo=apachemaven&logoColor=white&label=Maven%20Central&color=1d84ff" alt="Maven Central" /></a>
@@ -43,7 +43,7 @@
     <dependency>
       <groupId>com.mugsun</groupId>
       <artifactId>mugsun-bom</artifactId>
-      <version>1.0.0</version>
+      <version>1.1.0</version>
       <type>pom</type>
       <scope>import</scope>
     </dependency>
@@ -122,14 +122,14 @@ mvn -B clean install -DskipTests
 
 </details>
 
-## Architecture & 18 Modules
+## Architecture & 19 Modules
 
 ```mermaid
 flowchart LR
     app["Your Application (Spring Boot 4)"]
-    bom["mugsun-bom (18 Modules + Stack Pins)"]
+    bom["mugsun-bom (19 Modules + Stack Pins)"]
     web["mugsun-starter-web (Web / Security / Jackson 3)"]
-    data["Data & Messaging (mybatis / cache / lock / mq / tx)"]
+    data["Data & Messaging (mybatis / datasource / cache / lock / mq / tx)"]
     cloud["Cloud & Observability (trace / observability / http / cloud)"]
     tool["mugsun-core-tool (Zero-Spring Kernel SPI)"]
 
@@ -146,7 +146,7 @@ Every starter bean registers with `@ConditionalOnMissingBean` — declare your o
 
 | Group | Maven Artifact (`com.mugsun:*`) | Value Proposition |
 | --- | --- | --- |
-| **Core & BOM** | `mugsun-bom` | Pins all 18 modules plus curated Jackson 3/2, MyBatis-Flex, Sa-Token, Spring Cloud, and Resilience4j baselines |
+| **Core & BOM** | `mugsun-bom` | Pins all 19 modules plus curated Jackson 3/2, MyBatis-Flex, Sa-Token, Spring Cloud, and Resilience4j baselines |
 | | `mugsun-core-tool` | Zero-Spring kernel: `R<T>`, `ResultCode`, domain exceptions, cycle-safe `TreeUtil`, and context/lookup SPIs |
 | **Web & Security** | `mugsun-starter-web` | Global exception handler, Jackson 3 safe big-integer serialization, `@MugsunView` role filtering, Sa-Token auth, and SM4-GCM encryption |
 | | `mugsun-starter-i18n` | Zero-config `Accept-Language` response translation with `i18n/*.properties`, `MessageProvider`, and WebFlux support |
@@ -154,6 +154,7 @@ Every starter bean registers with `@ConditionalOnMissingBean` — declare your o
 | | `mugsun-starter-excel` | FastExcel streaming import/export helper (`ExcelUtil`) with row-level `ExcelRowHook` |
 | | `mugsun-starter-holidays` | Chinese statutory holiday and adjusted workday calendar (`HolidayCalendar`) with YAML defaults and dynamic overrides |
 | **Data & Messaging** | `mugsun-starter-mybatis` | MyBatis-Flex auto-configuration, `BaseEntity` (Snowflake ID, audit fields, soft delete), and cross-dialect duplicate-key handling |
+| | `mugsun-starter-datasource` | Declarative `@ReadOnly` read/write splitting, read-your-own-writes primary stickiness, replica health/lag eviction, and primary failover retry |
 | | `mugsun-starter-cache` | JetCache Redis URI synthesis, non-prod Redis fallback, and non-blocking `RedisScanSupport` |
 | | `mugsun-starter-lock` | `@DistributedLock` and `LockTemplate` with Redis auto-renewal (`30s` lease) and in-process fallback |
 | | `mugsun-starter-mq` | Unified messaging facade (off by default): local dispatch, Redis Stream consumer groups (retry/DLQ/`XCLAIM`), and cluster broadcast |
@@ -216,9 +217,9 @@ ExcelUtil.export(response, "books", "Sheet1", rows, BookRow.class);
 
 ## Engineering Guarantees & Stack Baseline
 
-- **Curated Stack Baseline (`1.0.0`)**: JDK `21` · Spring Boot `4.1.3` · Jackson 3 (`3.1.8`, primary) + Jackson 2 BOM (`2.21.8`, middleware) · Spring Cloud `2025.1.5` · Spring Cloud Alibaba `2025.1.0.0` · Nacos `3.2.4` · MyBatis-Flex `1.11.8` · Sa-Token `1.46.0` · Resilience4j `2.4.0` · jqwik `1.9.3`.
+- **Curated Stack Baseline (`1.1.0`)**: JDK `21` · Spring Boot `4.1.4` · Jackson 3 (`3.1.9`, primary) + Jackson 2 BOM (`2.21.9`, middleware) · Spring Cloud `2025.1.5` · Spring Cloud Alibaba `2025.1.0.0` · Nacos `3.2.4` · MyBatis-Flex `1.11.8` · Sa-Token `1.46.0` · Resilience4j `2.4.0` · jqwik `1.9.3`.
 - **Build-Time Maven Enforcer Guards**: Transitive dependency bans immediately fail the build if `spring-boot-jackson2*` auto-configuration (which would silently break Jackson 3 `SafeNumberModule` and `@MugsunView`) or legacy `bcprov-jdk15on` / `bcpkix-jdk15on` enter the dependency tree, while supply-chain CVE overrides are pinned ahead of upstream BOMs.
-- **534+ Unit & Property Tests**: Comprehensive JUnit 5 and jqwik property tests across all 17 code modules, backed by Testcontainers PostgreSQL 16 and Redis 7 integration harnesses.
+- **570+ Unit & Property Tests**: Comprehensive JUnit 5 and jqwik property tests across all 18 code modules, backed by Testcontainers PostgreSQL 16 and Redis 7 integration harnesses.
 - **TLA+-Verified Outbox Invariants**: `mugsun-starter-tx` Transactional Outbox ([OutboxStateMachine.tla](./mugsun-starter-tx/src/test/resources/tla/OutboxStateMachine.tla)) is exhaustively model-checked with TLC for `NoLostEvent` and `AtMostOnceSideEffect` under concurrent workers, hard crashes, GC lease expiry, and duplicate deliveries.
 - **Strict Release & Security Gates (`-Prelease`)**: Enforces JDK 21 Javadoc `doclint=all,-missing` with `failOnWarnings=true`, plus CI `gitleaks` secret scanning and pinned workflow lint (`actionlint`).
 
@@ -228,7 +229,7 @@ ExcelUtil.export(response, "books", "Sheet1", rows, BookRow.class);
 | --- | --- | --- |
 | [mugsun-boot](https://github.com/mugsun/mugsun-boot) | `v1.0.0` | Modular Spring Boot 4 backend (RBAC, multi-tenancy, workflow, analytics, GIS, AI, 6 SQL dialects) |
 | [mugsun-pc](https://github.com/mugsun/mugsun-pc) | `v1.0.0` | Vue 3.5 + Vite 7 + Element Plus admin console with dynamic permissions and light/dark themes |
-| **[mugsun-core](https://github.com/mugsun/mugsun-core)** | **`v1.0.0`** | **Maven Central foundation (BOM + zero-Spring core tool + 16 Spring Boot 4 starters)** |
+| **[mugsun-core](https://github.com/mugsun/mugsun-core)** | **`v1.1.0`** | **Maven Central foundation (BOM + zero-Spring core tool + 17 Spring Boot 4 starters)** |
 | [mugsun-track](https://github.com/mugsun/mugsun-track) | `v1.0.0` | Self-hosted browser analytics SDK (`@mugsun/track-web`: events, Web Vitals, errors & replay) |
 | [mugsun-uniappx-ui](https://github.com/mugsun/mugsun-uniappx-ui) | `v1.0.3` | Native uni-app x Vapor UI library for 5 platforms (151 components + 9 scene templates) |
 | [mugsun-docs](https://github.com/mugsun/mugsun-docs) | `v1.0.0` | Bilingual documentation site [mugsun.com](https://mugsun.com/en/) & `llms.txt` source |

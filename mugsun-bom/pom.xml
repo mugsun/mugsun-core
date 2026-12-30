@@ -7,7 +7,7 @@
 	<parent>
 		<groupId>com.mugsun</groupId>
 		<artifactId>mugsun-core</artifactId>
-		<version>1.0.0</version>
+		<version>1.1.0</version>
 	</parent>
 
 	<artifactId>mugsun-bom</artifactId>
@@ -32,7 +32,7 @@
 				<type>pom</type>
 				<scope>import</scope>
 			</dependency>
-			<!-- Mugsun 自身模块（共 17 个非 BOM 模块，连同 mugsun-bom 共 18 个模块，统一按 ${project.version} 锁定） -->
+			<!-- Mugsun 自身模块（共 18 个非 BOM 模块，连同 mugsun-bom 共 19 个模块，统一按 ${project.version} 锁定） -->
 			<dependency>
 				<groupId>com.mugsun</groupId>
 				<artifactId>mugsun-core-tool</artifactId>
@@ -46,6 +46,11 @@
 			<dependency>
 				<groupId>com.mugsun</groupId>
 				<artifactId>mugsun-starter-mybatis</artifactId>
+				<version>${project.version}</version>
+			</dependency>
+			<dependency>
+				<groupId>com.mugsun</groupId>
+				<artifactId>mugsun-starter-datasource</artifactId>
 				<version>${project.version}</version>
 			</dependency>
 			<dependency>

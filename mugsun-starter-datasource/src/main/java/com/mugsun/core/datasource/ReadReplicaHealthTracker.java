@@ -1,0 +1,343 @@
+package com.mugsun.core.datasource;
+
+import com.mybatisflex.core.datasource.FlexDataSource;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.SmartLifecycle;
+import org.springframework.util.ClassUtils;
+
+import javax.sql.DataSource;
+import java.sql.Connection;
+import java.sql.DatabaseMetaData;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.util.LinkedHashSet;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+
+/**
+ * 只读副本主动健康探测与复制延迟熔断器：
+ * <ol>
+ *   <li>仅在 {@code mugsun.datasource.read-replica.enabled=true} 且健康探测开启时启动守护定时任务；</li>
+ *   <li>启动时自动收紧只读副本 HikariCP 建连超时（默认 2000ms），绝不触碰主库与 {@code tenant_*} 受保护池；</li>
+ *   <li>周期执行 {@code SELECT 1}（Oracle/DM 使用 {@code SELECT 1 FROM DUAL}）并在 PostgreSQL 从库校验
+ *       {@code pg_is_in_recovery()} 与复制延迟（WAL 位点追平时记为 0s，避免空闲库误判）；</li>
+ *   <li>连续失败达到阈值（默认 2 次）自动摘除，全部不健康时由 {@link ReadOnlyReplicaAspect} 无感回落主库，
+ *       恢复后单次探测成功即自动回切；</li>
+ *   <li>通过 {@link ReplicaMetricsRegistrar} 暴露 {@link #METRIC_HEALTHY} 与 {@link #METRIC_LAG_SECONDS} 指标。</li>
+ * </ol>
+ */
+public class ReadReplicaHealthTracker implements SmartLifecycle, AutoCloseable {
+
+	private static final Logger log = LoggerFactory.getLogger(ReadReplicaHealthTracker.class);
+
+	/** Micrometer 健康状态 Gauge 指标名（1=健康，0=摘除） */
+	public static final String METRIC_HEALTHY = "mugsun.db.replica.healthy";
+
+	/** Micrometer 复制延迟（秒）Gauge 指标名 */
+	public static final String METRIC_LAG_SECONDS = "mugsun.db.replica.lag.seconds";
+
+	private static final String HIKARI_CLASS = "com.zaxxer.hikari.HikariDataSource";
+	private static final String PROBE_SQL_DEFAULT = "SELECT 1";
+	private static final String PROBE_SQL_ORACLE = "SELECT 1 FROM DUAL";
+	private static final String PG_LAG_SQL =
+		"SELECT pg_is_in_recovery(), "
+			+ "CASE WHEN pg_last_wal_receive_lsn() = pg_last_wal_replay_lsn() THEN 0.0 "
+			+ "ELSE COALESCE(EXTRACT(EPOCH FROM (now() - pg_last_xact_replay_timestamp())), 0.0) END";
+
+	private final DataSource dataSource;
+	private final ReadReplicaProperties properties;
+	private final ReplicaMetricsRegistrar metricsRegistrar;
+	private final ConcurrentHashMap<String, ReplicaState> states = new ConcurrentHashMap<>();
+	private final Set<String> registeredMetricKeys = ConcurrentHashMap.newKeySet();
+	private final AtomicBoolean running = new AtomicBoolean(false);
+	private volatile ScheduledExecutorService scheduler;
+
+	private static final class ReplicaState {
+		private volatile boolean healthy = true;
+		private final AtomicInteger consecutiveFailures = new AtomicInteger(0);
+		private final AtomicReference<Double> lagSeconds = new AtomicReference<>(0.0);
+	}
+
+	/**
+	 * Spring 容器注入主构造器。
+	 *
+	 * @param dataSourceProvider       动态数据源提供器
+	 * @param properties               读写分离配置
+	 * @param metricsRegistrarProvider 可选指标注册器提供器
+	 */
+	@Autowired
+	public ReadReplicaHealthTracker(ObjectProvider<DataSource> dataSourceProvider,
+									ReadReplicaProperties properties,
+									ObjectProvider<ReplicaMetricsRegistrar> metricsRegistrarProvider) {
+		this(dataSourceProvider == null ? null : dataSourceProvider.getIfAvailable(),
+			properties,
+			metricsRegistrarProvider == null ? null : metricsRegistrarProvider.getIfAvailable());
+	}
+
+	/**
+	 * 直接参数构造器（便于编程式装配与单元测试）。
+	 *
+	 * @param dataSource       数据源实例（通常为 {@link FlexDataSource}）
+	 * @param properties       读写分离配置
+	 * @param metricsRegistrar 可选指标注册器
+	 */
+	public ReadReplicaHealthTracker(DataSource dataSource,
+									ReadReplicaProperties properties,
+									ReplicaMetricsRegistrar metricsRegistrar) {
+		this.dataSource = dataSource;
+		this.properties = properties == null ? new ReadReplicaProperties() : properties;
+		this.metricsRegistrar = metricsRegistrar;
+	}
+
+	/**
+	 * 判断指定只读副本当前是否健康可用（关闭健康探测时恒返回 {@code true}）。
+	 *
+	 * @param key 副本数据源键
+	 * @return {@code true} 表示健康可用
+	 */
+	public boolean isHealthy(String key) {
+		if (!properties.isHealthCheckEnabled() || key == null || key.isBlank()) {
+			return true;
+		}
+		ReplicaState state = stateOf(key.trim());
+		return state.healthy;
+	}
+
+	/**
+	 * 返回指定副本最近一次测得的复制延迟秒数。
+	 *
+	 * @param key 副本数据源键
+	 * @return 最近一次测得的延迟秒数，未知时返回 0.0
+	 */
+	public double lagSeconds(String key) {
+		if (key == null || key.isBlank()) {
+			return 0.0;
+		}
+		ReplicaState state = states.get(key.trim());
+		return state == null ? 0.0 : state.lagSeconds.get();
+	}
+
+	/**
+	 * 运行时读流量遇到连接或停机异常时立即摘除副本（不等后台探测周期），后续由后台探活在恢复后自动回切。
+	 *
+	 * @param key    副本数据源键
+	 * @param reason 摘除原因摘要
+	 */
+	public void markUnhealthy(String key, String reason) {
+		if (!properties.isHealthCheckEnabled() || key == null || key.isBlank()) {
+			return;
+		}
+		String trimmed = key.trim();
+		ReplicaState state = stateOf(trimmed);
+		int threshold = Math.max(1, properties.getHealthFailureThreshold());
+		state.consecutiveFailures.accumulateAndGet(threshold, Math::max);
+		if (state.healthy) {
+			state.healthy = false;
+			log.warn("只读副本运行时连接异常，已立即摘除并回落主库/其余副本：key={}, reason={}",
+				sanitizeKey(trimmed), reason);
+		}
+	}
+
+	/** 收紧只读副本 HikariCP 默认 30s 建连超时至配置的短超时（默认 2000ms），绝不触碰主库与受保护键。 */
+	void configureReplicaPoolTimeouts() {
+		long timeoutMs = properties.getConnectionTimeoutMs();
+		if (timeoutMs < 250L || !(dataSource instanceof FlexDataSource flex)) {
+			return;
+		}
+		if (!ClassUtils.isPresent(HIKARI_CLASS, getClass().getClassLoader())) {
+			return;
+		}
+		Map<String, DataSource> dsMap = flex.getDataSourceMap();
+		if (dsMap == null || dsMap.isEmpty()) {
+			return;
+		}
+		for (String rawKey : properties.getKeys()) {
+			if (rawKey == null || rawKey.isBlank()) {
+				continue;
+			}
+			String key = rawKey.trim();
+			if (properties.isProtectedKey(key)) {
+				continue;
+			}
+			if (HikariPoolTimeoutConfigurer.tighten(dsMap.get(key), timeoutMs)) {
+				log.info("已收紧只读副本 HikariCP 建连超时：key={}, connectionTimeoutMs={}",
+					sanitizeKey(key), timeoutMs);
+			}
+		}
+	}
+
+	/** 立即探测全部已配置的副本数据源。 */
+	public void probeAll() {
+		if (!properties.isHealthCheckEnabled() || !(dataSource instanceof FlexDataSource flex)) {
+			return;
+		}
+		Map<String, DataSource> dsMap = flex.getDataSourceMap();
+		if (dsMap == null || dsMap.isEmpty()) {
+			return;
+		}
+		Set<String> keysToProbe = new LinkedHashSet<>();
+		for (String key : properties.getKeys()) {
+			if (key != null && !key.isBlank() && !properties.isProtectedKey(key)) {
+				keysToProbe.add(key.trim());
+			}
+		}
+		keysToProbe.addAll(states.keySet());
+		for (String key : keysToProbe) {
+			DataSource replicaDs = dsMap.get(key);
+			if (replicaDs != null) {
+				probeReplica(key, replicaDs);
+			}
+		}
+	}
+
+	void probeReplica(String key, DataSource ds) {
+		ReplicaState state = stateOf(key);
+		int timeoutSec = Math.max(1, properties.getHealthValidationTimeoutSeconds());
+		double maxLag = properties.getMaxReplicationLagSeconds();
+		try (Connection conn = ds.getConnection()) {
+			String product = detectProductName(conn);
+			boolean oracleFamily = product.contains("oracle") || product.contains("dm dbms") || product.equals("dm");
+			try (Statement stmt = conn.createStatement()) {
+				stmt.setQueryTimeout(timeoutSec);
+				try (ResultSet rs = stmt.executeQuery(oracleFamily ? PROBE_SQL_ORACLE : PROBE_SQL_DEFAULT)) {
+					if (!rs.next()) {
+						recordFailure(key, state, null, "SELECT 1 returned empty result");
+						return;
+					}
+				}
+			}
+			double measuredLag = 0.0;
+			if (product.contains("postgresql")) {
+				try (Statement lagStmt = conn.createStatement()) {
+					lagStmt.setQueryTimeout(timeoutSec);
+					try (ResultSet rs = lagStmt.executeQuery(PG_LAG_SQL)) {
+						if (rs.next()) {
+							boolean inRecovery = rs.getBoolean(1);
+							if (inRecovery) {
+								measuredLag = Math.max(0.0, rs.getDouble(2));
+								if (maxLag > 0 && measuredLag > maxLag) {
+									recordFailure(key, state, measuredLag,
+										"replication lag " + measuredLag + "s > " + maxLag + "s");
+									return;
+								}
+							}
+						}
+					}
+				}
+			}
+			recordSuccess(key, state, measuredLag);
+		} catch (SQLException | RuntimeException ex) {
+			recordFailure(key, state, null, ex.getClass().getSimpleName());
+		}
+	}
+
+	private String detectProductName(Connection conn) {
+		try {
+			DatabaseMetaData meta = conn.getMetaData();
+			String name = meta == null ? null : meta.getDatabaseProductName();
+			return name == null ? "" : name.toLowerCase(Locale.ROOT);
+		} catch (SQLException ignored) {
+			return "";
+		}
+	}
+
+	private void recordSuccess(String key, ReplicaState state, double measuredLag) {
+		state.consecutiveFailures.set(0);
+		state.lagSeconds.set(measuredLag);
+		if (!state.healthy) {
+			state.healthy = true;
+			log.info("只读副本恢复健康并重新加入轮询池：key={}, lagSeconds={}", sanitizeKey(key), measuredLag);
+		}
+	}
+
+	private void recordFailure(String key, ReplicaState state, Double measuredLag, String reason) {
+		if (measuredLag != null) {
+			state.lagSeconds.set(measuredLag);
+		}
+		int threshold = Math.max(1, properties.getHealthFailureThreshold());
+		int failures = state.consecutiveFailures.incrementAndGet();
+		if (failures >= threshold && state.healthy) {
+			state.healthy = false;
+			log.warn("只读副本连续 {} 次探测失败，已摘除并回落主库/其余副本：key={}, reason={}",
+				failures, sanitizeKey(key), reason);
+		}
+	}
+
+	private ReplicaState stateOf(String key) {
+		ReplicaState state = states.computeIfAbsent(key, k -> new ReplicaState());
+		registerMetricsOnce(key, state);
+		return state;
+	}
+
+	private void registerMetricsOnce(String key, ReplicaState state) {
+		if (metricsRegistrar == null || !registeredMetricKeys.add(key)) {
+			return;
+		}
+		metricsRegistrar.register(key, () -> state.healthy, state.lagSeconds::get);
+	}
+
+	private static String sanitizeKey(String key) {
+		return key.replace('\r', '_').replace('\n', '_');
+	}
+
+	@Override
+	public void start() {
+		if (!properties.isEnabled() || !properties.isHealthCheckEnabled()) {
+			return;
+		}
+		if (!running.compareAndSet(false, true)) {
+			return;
+		}
+		configureReplicaPoolTimeouts();
+		long intervalMs = Math.max(500L, properties.getHealthCheckIntervalMs());
+		ScheduledExecutorService exec = Executors.newSingleThreadScheduledExecutor(r -> {
+			Thread t = new Thread(r, "mugsun-read-replica-health");
+			t.setDaemon(true);
+			return t;
+		});
+		this.scheduler = exec;
+		exec.scheduleWithFixedDelay(this::probeAllSafe, 0L, intervalMs, TimeUnit.MILLISECONDS);
+	}
+
+	private void probeAllSafe() {
+		try {
+			probeAll();
+		} catch (RuntimeException ex) {
+			log.debug("只读副本周期探测异常：{}", ex.getClass().getSimpleName());
+		}
+	}
+
+	@Override
+	public void stop() {
+		if (!running.compareAndSet(true, false)) {
+			return;
+		}
+		ScheduledExecutorService exec = this.scheduler;
+		this.scheduler = null;
+		if (exec != null) {
+			exec.shutdownNow();
+		}
+	}
+
+	@Override
+	public boolean isRunning() {
+		return running.get();
+	}
+
+	@Override
+	public void close() {
+		stop();
+	}
+}

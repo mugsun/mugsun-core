@@ -1,0 +1,242 @@
+package com.mugsun.core.tx.outbox;
+
+import com.mugsun.core.mq.config.MugsunMqAutoConfiguration;
+import com.mugsun.core.mq.message.MqMessage;
+import com.mugsun.core.mq.template.MqTemplate;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.boot.autoconfigure.AutoConfiguration;
+import org.springframework.boot.autoconfigure.AutoConfigurations;
+import org.springframework.boot.context.annotation.ImportCandidates;
+import org.springframework.boot.jdbc.autoconfigure.JdbcTemplateAutoConfiguration;
+import org.springframework.boot.test.context.FilteredClassLoader;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.jdbc.core.JdbcTemplate;
+
+import javax.sql.DataSource;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+
+@DisplayName("Transactional Outbox 自动装配（Spring Boot 4 排序与按需中继）")
+class MugsunOutboxAutoConfigurationTest {
+
+	private final ApplicationContextRunner contextRunner = new ApplicationContextRunner()
+		.withConfiguration(AutoConfigurations.of(
+			MugsunOutboxAutoConfiguration.class,
+			JdbcTemplateAutoConfiguration.class,
+			MugsunMqAutoConfiguration.class
+		))
+		.withBean(DataSource.class, () -> mock(DataSource.class))
+		.withPropertyValues(
+			"mugsun.mq.enabled=true",
+			"mugsun.mq.type=local",
+			"mugsun.tx.outbox.enabled=true",
+			"mugsun.tx.outbox.poll-interval-ms=60000"
+		);
+
+	@Test
+	@DisplayName("已登记在 AutoConfiguration.imports 中")
+	void registeredInAutoConfigurationImports() {
+		assertThat(ImportCandidates.load(AutoConfiguration.class, getClass().getClassLoader()).getCandidates())
+			.contains(MugsunOutboxAutoConfiguration.class.getName());
+	}
+
+	@Test
+	@DisplayName("默认关闭时不装配任何 Outbox Bean")
+	void disabledByDefaultRegistersZeroBeans() {
+		new ApplicationContextRunner()
+			.withConfiguration(AutoConfigurations.of(
+				MugsunOutboxAutoConfiguration.class,
+				JdbcTemplateAutoConfiguration.class,
+				MugsunMqAutoConfiguration.class
+			))
+			.withBean(DataSource.class, () -> mock(DataSource.class))
+			.withPropertyValues("mugsun.mq.enabled=true", "mugsun.mq.type=local")
+			.run(ctx -> {
+				assertThat(ctx).hasNotFailed();
+				assertThat(ctx).doesNotHaveBean(OutboxStore.class);
+				assertThat(ctx).doesNotHaveBean(ProcessedEventStore.class);
+				assertThat(ctx).doesNotHaveBean(IdempotentConsumerGuard.class);
+				assertThat(ctx).doesNotHaveBean(OutboxPublisher.class);
+				assertThat(ctx).doesNotHaveBean(OutboxRelay.class);
+				assertThat(ctx).doesNotHaveBean(OutboxTemplate.class);
+			});
+	}
+
+	@Test
+	@DisplayName("Spring Boot 4 排序下装配全部 6 个 Outbox Bean，且 OutboxPublisher 真实转发至 MqTemplate")
+	void registersAllSixBeansAfterJdbcAndMqAndForwardsToMqTemplate() {
+		MqTemplate mqTemplate = mock(MqTemplate.class);
+		contextRunner
+			.withBean(MqTemplate.class, () -> mqTemplate)
+			.run(ctx -> {
+				assertThat(ctx).hasNotFailed();
+				assertThat(ctx).hasSingleBean(JdbcTemplate.class);
+				assertThat(ctx).hasSingleBean(OutboxStore.class);
+				assertThat(ctx).hasSingleBean(ProcessedEventStore.class);
+				assertThat(ctx).hasSingleBean(IdempotentConsumerGuard.class);
+				assertThat(ctx).hasSingleBean(OutboxPublisher.class);
+				assertThat(ctx).hasSingleBean(OutboxRelay.class);
+				assertThat(ctx).hasSingleBean(OutboxTemplate.class);
+
+				OutboxEvent event = new OutboxEvent(
+					"evt-1", "mugsun.tenant.events", "TenantDeleted",
+					"Tenant", "t-acme", "t-acme", "{\"tenantCode\":\"t-acme\"}",
+					Map.of("traceId", "tr-1"), OutboxStatus.PENDING, 0,
+					Instant.now(), Instant.now(), ""
+				);
+				ctx.getBean(OutboxPublisher.class).publish(event);
+
+				ArgumentCaptor<MqMessage> captor = ArgumentCaptor.forClass(MqMessage.class);
+				verify(mqTemplate).send(captor.capture());
+				MqMessage sent = captor.getValue();
+				assertThat(sent.id()).isEqualTo("evt-1");
+				assertThat(sent.topic()).isEqualTo("mugsun.tenant.events");
+				assertThat(sent.tag()).isEqualTo("TenantDeleted");
+				assertThat(sent.key()).isEqualTo("t-acme");
+				assertThat(sent.payload()).isEqualTo("{\"tenantCode\":\"t-acme\"}");
+				assertThat(sent.headers())
+					.containsEntry("traceId", "tr-1")
+					.containsEntry("tenantId", "t-acme")
+					.containsEntry("aggregateType", "Tenant");
+			});
+	}
+
+	@Test
+	@DisplayName("使用 MugsunMqAutoConfiguration 自动装配的真实 MqTemplate 时，全部 6 Bean 均成功装配")
+	void wiresRealAutoConfiguredMqTemplateAfterMugsunMqAutoConfiguration() {
+		contextRunner.run(ctx -> {
+			assertThat(ctx).hasNotFailed();
+			assertThat(ctx).hasSingleBean(MqTemplate.class);
+			assertThat(ctx).hasSingleBean(OutboxStore.class);
+			assertThat(ctx).hasSingleBean(ProcessedEventStore.class);
+			assertThat(ctx).hasSingleBean(IdempotentConsumerGuard.class);
+			assertThat(ctx).hasSingleBean(OutboxPublisher.class);
+			assertThat(ctx).hasSingleBean(OutboxRelay.class);
+			assertThat(ctx).hasSingleBean(OutboxTemplate.class);
+		});
+	}
+
+	@Test
+	@DisplayName("relay-enabled=false 时保留存储、模板与幂等消费守卫，且不装配/不启动 OutboxRelay")
+	void relayDisabledKeepsIdempotentGuardWithoutOutboxRelay() {
+		contextRunner
+			.withPropertyValues("mugsun.tx.outbox.relay-enabled=false")
+			.run(ctx -> {
+				assertThat(ctx).hasNotFailed();
+				assertThat(ctx).hasSingleBean(OutboxStore.class);
+				assertThat(ctx).hasSingleBean(ProcessedEventStore.class);
+				assertThat(ctx).hasSingleBean(IdempotentConsumerGuard.class);
+				assertThat(ctx).hasSingleBean(OutboxTemplate.class);
+				assertThat(ctx).doesNotHaveBean(OutboxRelay.class);
+			});
+	}
+
+	@Test
+	@DisplayName("容器无 MqTemplate 且无自定义 OutboxPublisher 时不注册空发器，也不启动空转 OutboxRelay")
+	void doesNotRegisterStubPublisherOrRelayWhenMqTemplateAbsent() {
+		new ApplicationContextRunner()
+			.withConfiguration(AutoConfigurations.of(
+				MugsunOutboxAutoConfiguration.class,
+				JdbcTemplateAutoConfiguration.class,
+				MugsunMqAutoConfiguration.class
+			))
+			.withBean(DataSource.class, () -> mock(DataSource.class))
+			.withPropertyValues(
+				"mugsun.mq.enabled=false",
+				"mugsun.tx.outbox.enabled=true"
+			)
+			.run(ctx -> {
+				assertThat(ctx).hasNotFailed();
+				assertThat(ctx).hasSingleBean(OutboxStore.class);
+				assertThat(ctx).hasSingleBean(ProcessedEventStore.class);
+				assertThat(ctx).hasSingleBean(IdempotentConsumerGuard.class);
+				assertThat(ctx).hasSingleBean(OutboxTemplate.class);
+				assertThat(ctx).doesNotHaveBean(OutboxPublisher.class);
+				assertThat(ctx).doesNotHaveBean(OutboxRelay.class);
+			});
+	}
+
+	@Test
+	@DisplayName("类路径不含 mugsun-starter-mq 时，搭配自定义 OutboxPublisher 仍可正常装配全部组件")
+	void customPublisherWorksWithoutMqOnClasspath() {
+		List<OutboxEvent> received = new ArrayList<>();
+		OutboxPublisher customPublisher = received::add;
+		new ApplicationContextRunner()
+			.withClassLoader(new FilteredClassLoader("com.mugsun.core.mq"))
+			.withConfiguration(AutoConfigurations.of(
+				MugsunOutboxAutoConfiguration.class,
+				JdbcTemplateAutoConfiguration.class
+			))
+			.withBean(DataSource.class, () -> mock(DataSource.class))
+			.withBean(OutboxPublisher.class, () -> customPublisher)
+			.withPropertyValues(
+				"mugsun.tx.outbox.enabled=true",
+				"mugsun.tx.outbox.poll-interval-ms=60000"
+			)
+			.run(ctx -> {
+				assertThat(ctx).hasNotFailed();
+				assertThat(ctx).hasSingleBean(OutboxStore.class);
+				assertThat(ctx).hasSingleBean(OutboxPublisher.class);
+				assertThat(ctx.getBean(OutboxPublisher.class)).isSameAs(customPublisher);
+				assertThat(ctx).hasSingleBean(OutboxRelay.class);
+				assertThat(ctx).hasSingleBean(OutboxTemplate.class);
+			});
+	}
+
+	@Test
+	@DisplayName("类路径缺少 spring-boot-jdbc 自动配置但手动提供 JdbcTemplate 时仍能安全装配")
+	void worksWhenSpringBootJdbcAutoConfigAbsentWithManualJdbcTemplate() {
+		JdbcTemplate manualJdbc = mock(JdbcTemplate.class);
+		MqTemplate mqTemplate = mock(MqTemplate.class);
+		new ApplicationContextRunner()
+			.withClassLoader(new FilteredClassLoader("org.springframework.boot.jdbc"))
+			.withConfiguration(AutoConfigurations.of(MugsunOutboxAutoConfiguration.class))
+			.withBean(JdbcTemplate.class, () -> manualJdbc)
+			.withBean(MqTemplate.class, () -> mqTemplate)
+			.withPropertyValues(
+				"mugsun.tx.outbox.enabled=true",
+				"mugsun.tx.outbox.poll-interval-ms=60000"
+			)
+			.run(ctx -> {
+				assertThat(ctx).hasNotFailed();
+				assertThat(ctx).hasSingleBean(OutboxStore.class);
+				assertThat(ctx).hasSingleBean(ProcessedEventStore.class);
+				assertThat(ctx).hasSingleBean(IdempotentConsumerGuard.class);
+				assertThat(ctx).hasSingleBean(OutboxPublisher.class);
+				assertThat(ctx).hasSingleBean(OutboxRelay.class);
+				assertThat(ctx).hasSingleBean(OutboxTemplate.class);
+			});
+	}
+
+	@Test
+	@DisplayName("无 JdbcTemplate 时不注册任何 Outbox Bean（含 OutboxPublisher）")
+	void noBeansWhenJdbcTemplateMissing() {
+		new ApplicationContextRunner()
+			.withConfiguration(AutoConfigurations.of(
+				MugsunOutboxAutoConfiguration.class,
+				MugsunMqAutoConfiguration.class
+			))
+			.withPropertyValues(
+				"mugsun.mq.enabled=true",
+				"mugsun.mq.type=local",
+				"mugsun.tx.outbox.enabled=true"
+			)
+			.run(ctx -> {
+				assertThat(ctx).hasNotFailed();
+				assertThat(ctx).doesNotHaveBean(OutboxStore.class);
+				assertThat(ctx).doesNotHaveBean(ProcessedEventStore.class);
+				assertThat(ctx).doesNotHaveBean(IdempotentConsumerGuard.class);
+				assertThat(ctx).doesNotHaveBean(OutboxPublisher.class);
+				assertThat(ctx).doesNotHaveBean(OutboxRelay.class);
+				assertThat(ctx).doesNotHaveBean(OutboxTemplate.class);
+			});
+	}
+}

@@ -6,8 +6,30 @@
 
 ## [Unreleased]
 
+（准备中的 `1.1.0` 版本：Spring Boot 4.1.4 基线与共享读写分离 Starter。）
+
+### 新增
+
+- `mugsun-starter-datasource`：新增零业务耦合读写分离底座并纳入 `mugsun-bom`，
+  提供 `@ReadOnly`、`ReadOnlyContext.forcePrimary`、`ReadOnlyReplicaAspect`、
+  `WriteStickyTracker` / `WriteStickyFilter`（无 Redis 自动本地回退）与
+  `ReadReplicaHealthTracker`（2s 建连超时收紧、复制延迟熔断、断连重试主库与
+  Micrometer 指标），支持租户解析 SPI 与 `tenant_*` 前缀保护，兼容非 Servlet 环境
+
+### 变更
+
+- 父 POM 升级至 Spring Boot `4.1.4`（同步对齐 Jackson 3 `3.1.9`、Jackson 2
+  `2.21.9` 与 Tomcat `11.0.30`），全仓 19 个模块版本升至 `1.1.0`
+
 ### 修复
 
+- `mugsun-starter-tx`：为 `MugsunOutboxAutoConfiguration` 显式声明在
+  `JdbcTemplateAutoConfiguration` 与 `MugsunMqAutoConfiguration` 之后求值，
+  移除无条件注册的失败占位 `OutboxPublisher`，默认转发至 `MqTemplate`，
+  并新增 `mugsun.tx.outbox.relay-enabled` 开关支持仅消费域关闭中继轮询
+- `mugsun-starter-trace`：消除 `mugsunTraceOtlpObservationHandler` 与
+  `ObservationRegistry` 的循环依赖，通过 `SegmentAwareIdGenerator` 与
+  `SegmentTracingObservationHandler` 无损桥接 W3C `TraceSegment` 至 OTel Span
 - `mugsun-starter-cache`：将 JetCache 环境后处理器顺序移至
   `ConfigDataEnvironmentPostProcessor` 之后，补齐
   `MUGSUN_REDIS_PASSWORD` 与 `MUGSUN_REDIS_DATABASE` 环境变量兜底，

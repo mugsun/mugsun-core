@@ -7,13 +7,13 @@
 	<parent>
 		<groupId>org.springframework.boot</groupId>
 		<artifactId>spring-boot-starter-parent</artifactId>
-		<version>4.1.3</version>
+		<version>4.1.4</version>
 		<relativePath/>
 	</parent>
 
 	<groupId>com.mugsun</groupId>
 	<artifactId>mugsun-core</artifactId>
-	<version>1.0.0</version>
+	<version>1.1.0</version>
 	<packaging>pom</packaging>
 	<name>mugsun-core</name>
 	<description>Mugsun platform shared kernel: BOM, core tools, and Spring Boot starters</description>
@@ -44,12 +44,12 @@
 
 	<properties>
 		<java.version>21</java.version>
-		<mugsun.version>1.0.0</mugsun.version>
-		<!-- 两代 Jackson 统一收敛至 Spring Boot 4.1.3 同线版本（业务主管线走 Jackson 3，中间件保留 Jackson 2 库） -->
-		<jackson2.version>2.21.8</jackson2.version>
-		<jackson3.version>3.1.8</jackson3.version>
+		<mugsun.version>1.1.0</mugsun.version>
+		<!-- 两代 Jackson 统一收敛至 Spring Boot 4.1.4 同线版本（业务主管线走 Jackson 3，中间件保留 Jackson 2 库） -->
+		<jackson2.version>2.21.9</jackson2.version>
+		<jackson3.version>3.1.9</jackson3.version>
 		<!-- 安全基线覆盖：锁定 Tomcat / BouncyCastle 上游安全版本 -->
-		<tomcat.version>11.0.29</tomcat.version>
+		<tomcat.version>11.0.30</tomcat.version>
 		<!-- 微服务云原生基座：Spring Cloud 2025.1.5 + Spring Cloud Alibaba 2025.1.0.0 + Nacos 3.2.4 -->
 		<spring-cloud.version>2025.1.5</spring-cloud.version>
 		<spring-cloud-alibaba.version>2025.1.0.0</spring-cloud-alibaba.version>
@@ -100,6 +100,7 @@
 		<module>mugsun-core-tool</module>
 		<module>mugsun-starter-web</module>
 		<module>mugsun-starter-mybatis</module>
+		<module>mugsun-starter-datasource</module>
 		<module>mugsun-starter-lock</module>
 		<module>mugsun-starter-i18n</module>
 		<module>mugsun-starter-mq</module>

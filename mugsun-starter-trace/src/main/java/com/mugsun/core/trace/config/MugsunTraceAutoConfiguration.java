@@ -4,6 +4,7 @@ import com.mugsun.core.trace.TraceResolver;
 import com.mugsun.core.trace.client.TracePropagationClientInterceptor;
 import com.mugsun.core.trace.web.TraceServletFilter;
 import com.mugsun.core.trace.web.TraceWebFilter;
+import io.micrometer.observation.ObservationHandler;
 import io.micrometer.observation.ObservationRegistry;
 import io.micrometer.tracing.Tracer;
 import io.micrometer.tracing.handler.DefaultTracingObservationHandler;
@@ -14,6 +15,7 @@ import io.opentelemetry.api.common.Attributes;
 import io.opentelemetry.exporter.otlp.http.trace.OtlpHttpSpanExporter;
 import io.opentelemetry.sdk.resources.Resource;
 import io.opentelemetry.sdk.trace.SdkTracerProvider;
+import io.opentelemetry.sdk.trace.SpanProcessor;
 import io.opentelemetry.sdk.trace.export.BatchSpanProcessor;
 import io.opentelemetry.sdk.trace.samplers.Sampler;
 import org.springframework.beans.factory.ObjectProvider;
@@ -33,15 +35,15 @@ import java.time.Duration;
  * 链路追踪自动装配（默认开启，{@code mugsun.trace.enabled=false} 关闭）：
  * <ul>
  * <li>Servlet 应用注册 {@link TraceServletFilter}，WebFlux 应用注册 {@link TraceWebFilter}
- *（两栈互斥由应用类型决定，与 i18n starter 的 Servlet 子装配同形）；</li>
+ * （两栈互斥由应用类型决定，与 i18n starter 的 Servlet 子装配同形）；</li>
  * <li>出站传播拦截器 {@link TracePropagationClientInterceptor} 始终注册成 Bean，
  * mugsun-starter-http 收集拦截器 Bean 时会自动带上它；</li>
  * <li>OTLP 导出默认关：{@code mugsun.trace.otlp.enabled=true} 且类路径上有 micrometer-tracing-otel 桥与
- * OTLP 导出器时，才建 SDK tracer 提供方、桥接 tracer 并把 tracing 观察处理器挂到注册表上。
- * 已经用 Spring Boot 的 {@code spring-boot-micrometer-tracing-opentelemetry} 装配的不要再开此开关（二选一）。</li>
+ * OTLP 导出器时，装配 SDK tracer 提供方、无损桥接 W3C {@code TraceSegment} 的观察处理器与批量导出器，
+ * 由 Spring Boot {@code ObservationAutoConfiguration} 或兜底注册表自动挂载，零循环依赖。</li>
  * </ul>
  */
-@AutoConfiguration
+@AutoConfiguration(afterName = "org.springframework.boot.micrometer.observation.autoconfigure.ObservationAutoConfiguration")
 @ConditionalOnProperty(prefix = "mugsun.trace", name = "enabled", havingValue = "true", matchIfMissing = true)
 @EnableConfigurationProperties(TraceProperties.class)
 public class MugsunTraceAutoConfiguration {
@@ -89,49 +91,70 @@ public class MugsunTraceAutoConfiguration {
 
 	/**
 	 * OTLP 导出子装配：开关默认关，类不在类路径上时整个子装配跳过（不报错）。
-	 * 导出走 OTLP HTTP（JDK 发送器）、批量异步刷出；采样用 parentbased（尊重上游标志），根采样看 {@code mugsun.trace.sampled}。
+	 * 导出走 OTLP HTTP、批量异步刷出；通过 {@code SegmentAwareIdGenerator} 与
+	 * {@code SegmentTracingObservationHandler} 无损保持 W3C {@code TraceSegment} 的 {@code traceId}/{@code spanId}/{@code parentSpanId}。
 	 */
 	@Configuration(proxyBeanMethods = false)
 	@ConditionalOnProperty(prefix = "mugsun.trace.otlp", name = "enabled", havingValue = "true")
 	@ConditionalOnClass(name = {
 		"io.micrometer.tracing.otel.bridge.OtelTracer",
+		"io.opentelemetry.sdk.trace.SdkTracerProvider",
 		"io.opentelemetry.exporter.otlp.http.trace.OtlpHttpSpanExporter",
 		"io.micrometer.tracing.handler.DefaultTracingObservationHandler"
 	})
 	static class OtlpTraceConfiguration {
 
-		/** 没有 Boot 的注册表 Bean（没引 actuator）但开了 OTLP 时，补一个进程内注册表给过滤器与处理器共用 */
+		private static final Duration BATCH_SCHEDULE_DELAY = Duration.ofSeconds(1);
+
+		/**
+		 * 仅在未引入 Spring Boot {@code ObservationAutoConfiguration} 时补一个进程内注册表，
+		 * 并主动收集全部 {@link ObservationHandler} 挂载，保证单向依赖（无循环引用）。
+		 */
 		@Bean
 		@ConditionalOnMissingBean(ObservationRegistry.class)
-		ObservationRegistry mugsunTraceObservationRegistry() {
-			return ObservationRegistry.create();
+		ObservationRegistry mugsunTraceObservationRegistry(ObjectProvider<ObservationHandler<?>> handlers) {
+			ObservationRegistry registry = ObservationRegistry.create();
+			handlers.orderedStream().forEach(handler -> registry.observationConfig().observationHandler(handler));
+			return registry;
 		}
 
-		@Bean(name = "mugsunOtlpSdkTracerProvider")
-		@ConditionalOnMissingBean(name = "mugsunOtlpSdkTracerProvider")
-		SdkTracerProvider mugsunOtlpSdkTracerProvider(TraceProperties properties, Environment environment) {
+		@Bean(name = "mugsunOtlpSpanProcessor")
+		@ConditionalOnMissingBean(SpanProcessor.class)
+		SpanProcessor mugsunOtlpSpanProcessor(TraceProperties properties) {
 			TraceProperties.Otlp otlp = properties.getOtlp();
 			if (otlp.getEndpoint() == null || otlp.getEndpoint().isBlank()) {
 				throw new IllegalStateException("mugsun.trace.otlp.endpoint 不能为空（OTLP 收集器 traces 地址）");
 			}
 			Duration timeout = otlp.getTimeout() == null ? Duration.ofSeconds(10) : otlp.getTimeout();
-			String serviceName = serviceName(properties, environment);
-			var exporter = OtlpHttpSpanExporter.builder()
-				.setEndpoint(otlp.getEndpoint())
+			OtlpHttpSpanExporter exporter = OtlpHttpSpanExporter.builder()
+				.setEndpoint(otlp.getEndpoint().strip())
 				.setTimeout(timeout)
 				.build();
-			return SdkTracerProvider.builder()
+			return BatchSpanProcessor.builder(exporter)
+				.setScheduleDelay(BATCH_SCHEDULE_DELAY)
+				.build();
+		}
+
+		@Bean(name = "mugsunOtlpSdkTracerProvider", destroyMethod = "close")
+		@ConditionalOnMissingBean(SdkTracerProvider.class)
+		SdkTracerProvider mugsunOtlpSdkTracerProvider(
+				TraceProperties properties,
+				Environment environment,
+				ObjectProvider<SpanProcessor> spanProcessorProvider) {
+			String serviceName = serviceName(properties, environment);
+			var builder = SdkTracerProvider.builder()
+				.setIdGenerator(OtlpSegmentTracingSupport.SegmentAwareIdGenerator.INSTANCE)
 				.setResource(Resource.getDefault().merge(
 					Resource.create(Attributes.of(AttributeKey.stringKey("service.name"), serviceName))))
 				.setSampler(properties.isSampled()
 					? Sampler.parentBased(Sampler.alwaysOn())
-					: Sampler.parentBased(Sampler.alwaysOff()))
-				.addSpanProcessor(BatchSpanProcessor.builder(exporter).build())
-				.build();
+					: Sampler.parentBased(Sampler.alwaysOff()));
+			spanProcessorProvider.orderedStream().forEach(builder::addSpanProcessor);
+			return builder.build();
 		}
 
 		@Bean(name = "mugsunOtlpTracer")
-		@ConditionalOnMissingBean(name = "mugsunOtlpTracer")
+		@ConditionalOnMissingBean(Tracer.class)
 		Tracer mugsunOtlpTracer(SdkTracerProvider provider, TraceProperties properties, Environment environment) {
 			String serviceName = serviceName(properties, environment);
 			// EventPublisher 只用来发桥内的内部事件（给调试钩子用），这里不订阅，给空实现
@@ -139,17 +162,19 @@ public class MugsunTraceAutoConfiguration {
 			});
 		}
 
-		/** 把 tracing 观察处理器挂到注册表：从此观察落成的 span 经上面的 tracer 发往收集器 */
+		/**
+		 * 注册 W3C {@code TraceSegment} 感知的追踪观察处理器，不反向注入 {@link ObservationRegistry}，
+		 * 由 Spring Boot {@code ObservationRegistryPostProcessor}（或兜底注册表）自动收集绑定，彻底杜绝循环依赖。
+		 */
 		@Bean(name = "mugsunTraceOtlpObservationHandler")
 		@ConditionalOnMissingBean(name = "mugsunTraceOtlpObservationHandler")
-		DefaultTracingObservationHandler mugsunTraceOtlpObservationHandler(Tracer tracer,
-				ObjectProvider<ObservationRegistry> registries) {
-			DefaultTracingObservationHandler handler = new DefaultTracingObservationHandler(tracer);
-			ObservationRegistry registry = registries.getIfAvailable();
-			if (registry != null) {
-				registry.observationConfig().observationHandler(handler);
-			}
-			return handler;
+		DefaultTracingObservationHandler mugsunTraceOtlpObservationHandler(
+				Tracer tracer,
+				SdkTracerProvider provider,
+				TraceProperties properties,
+				Environment environment) {
+			String serviceName = serviceName(properties, environment);
+			return new OtlpSegmentTracingSupport.SegmentTracingObservationHandler(tracer, provider.get(serviceName));
 		}
 
 		private static String serviceName(TraceProperties properties, Environment environment) {

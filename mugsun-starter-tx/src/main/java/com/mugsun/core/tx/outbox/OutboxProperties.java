@@ -11,6 +11,9 @@ public class OutboxProperties {
 	/** 是否启用本地消息表与中继器，默认关闭 */
 	private boolean enabled = false;
 
+	/** 是否启动后台中继器轮询，默认开启；仅消费域无本地消息表时可关闭 */
+	private boolean relayEnabled = true;
+
 	/** 本地消息表名 */
 	private String tableName = "sys_tx_outbox";
 
@@ -38,6 +41,14 @@ public class OutboxProperties {
 
 	public void setEnabled(boolean enabled) {
 		this.enabled = enabled;
+	}
+
+	public boolean isRelayEnabled() {
+		return relayEnabled;
+	}
+
+	public void setRelayEnabled(boolean relayEnabled) {
+		this.relayEnabled = relayEnabled;
 	}
 
 	public String getTableName() {

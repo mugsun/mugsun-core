@@ -6,6 +6,11 @@
 
 ## [Unreleased]
 
+### 修复
+
+- `mugsun-starter-datasource`：为 Micrometer 只读副本健康度与延迟 `Gauge` 启用
+  `strongReference(true)`，防止临时 Lambda 被 GC 回收后指标退化为 `NaN`
+
 ## [1.1.0] - 2026-12-30
 
 基于 JDK 21、Spring Boot 4.1.4 与 Jackson 3 的小版本更新，新增共享读写分离

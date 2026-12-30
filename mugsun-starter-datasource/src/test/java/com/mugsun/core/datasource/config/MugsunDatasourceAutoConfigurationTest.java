@@ -74,9 +74,10 @@ class MugsunDatasourceAutoConfigurationTest {
 	@Test
 	@DisplayName("Servlet 应用注册 WriteStickyFilter，且存在 Redis 与 Micrometer 时自动接入远端存储与指标")
 	void servletAppWithRedisAndMicrometerWiresAllComponents() {
+		SimpleMeterRegistry meterRegistry = new SimpleMeterRegistry();
 		servletRunner
 			.withBean(StringRedisTemplate.class, () -> mock(StringRedisTemplate.class))
-			.withBean(MeterRegistry.class, SimpleMeterRegistry::new)
+			.withBean(MeterRegistry.class, () -> meterRegistry)
 			.run(ctx -> {
 				assertThat(ctx).hasNotFailed();
 				assertThat(ctx).hasSingleBean(WriteStickyFilter.class);
@@ -85,6 +86,18 @@ class MugsunDatasourceAutoConfigurationTest {
 				assertThat(ctx).hasSingleBean(ReadOnlyReplicaAspect.class);
 				assertThat(ctx).hasSingleBean(ReadReplicaHealthTracker.class);
 				assertThat(ctx).hasSingleBean(WriteStickyTracker.class);
+
+				ReplicaMetricsRegistrar registrar = ctx.getBean(ReplicaMetricsRegistrar.class);
+				registrar.register("replica-gc", () -> true, () -> 0.42);
+				System.gc();
+				var healthy = meterRegistry.find(ReadReplicaHealthTracker.METRIC_HEALTHY)
+					.tag("key", "replica-gc").gauge();
+				var lag = meterRegistry.find(ReadReplicaHealthTracker.METRIC_LAG_SECONDS)
+					.tag("key", "replica-gc").gauge();
+				assertThat(healthy).isNotNull();
+				assertThat(healthy.value()).isEqualTo(1.0);
+				assertThat(lag).isNotNull();
+				assertThat(lag.value()).isEqualTo(0.42);
 			});
 	}
 

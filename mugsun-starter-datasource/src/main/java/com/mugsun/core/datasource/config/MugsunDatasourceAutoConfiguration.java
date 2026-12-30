@@ -77,11 +77,13 @@ public class MugsunDatasourceAutoConfiguration {
 						s -> s.getAsBoolean() ? 1.0 : 0.0)
 					.tag("key", key)
 					.description("Read replica health status (1=healthy, 0=unhealthy)")
+					.strongReference(true)
 					.register(meterRegistry);
 				Gauge.builder(ReadReplicaHealthTracker.METRIC_LAG_SECONDS, lagSecondsSupplier,
 						DoubleSupplier::getAsDouble)
 					.tag("key", key)
 					.description("Read replica replication lag in seconds")
+					.strongReference(true)
 					.register(meterRegistry);
 			};
 		}

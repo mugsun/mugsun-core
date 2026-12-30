@@ -1,10 +1,13 @@
 package com.mugsun.core.tx.outbox;
 
 import com.mugsun.core.tool.context.TenantContextHolder;
+import com.mugsun.core.tool.exception.ServiceException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 import org.springframework.context.SmartLifecycle;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
@@ -14,6 +17,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.regex.Pattern;
 
 /**
  * 本地消息表中继器：周期性从 {@link OutboxStore} 认领待投递事件并交给 {@link OutboxPublisher} 发布；
@@ -22,6 +26,17 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class OutboxRelay implements SmartLifecycle, AutoCloseable {
 
 	private static final Logger log = LoggerFactory.getLogger(OutboxRelay.class);
+	private static final int MAX_ERROR_BYTES = 256;
+	private static final Pattern JWT_PATTERN =
+		Pattern.compile("eyJ[A-Za-z0-9_-]+\\.eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+");
+	private static final Pattern AUTH_SCHEME_PATTERN =
+		Pattern.compile("(?i)(Bearer\\s+|Basic\\s+)[A-Za-z0-9._~+/=-]+");
+	private static final Pattern SECRET_KV_PATTERN =
+		Pattern.compile("(?i)((?:password|passwd|secret|accessToken|api[_-]?key|authorization|token)\\s*[=:]\\s*)[^\\s&,;}\"']+");
+	private static final Pattern MOBILE_PATTERN =
+		Pattern.compile("(?<!\\d)1[3-9]\\d{9}(?!\\d)");
+	private static final Pattern EMAIL_PATTERN =
+		Pattern.compile("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}");
 
 	private final OutboxStore store;
 	private final OutboxPublisher publisher;
@@ -82,16 +97,16 @@ public class OutboxRelay implements SmartLifecycle, AutoCloseable {
 					sent++;
 				} catch (RuntimeException ex) {
 					int nextRetry = event.retryCount() + 1;
-					String err = ex.getClass().getSimpleName() + ": " + (ex.getMessage() == null ? "" : ex.getMessage());
+					String err = formatLastError(ex);
 					if (nextRetry > maxRetries) {
 						store.markDead(event.id(), workerId, nextRetry, err);
-						log.error("Outbox 事件重试耗尽已转入 DEAD：id={} topic={} retries={}",
-							event.id(), event.topic(), nextRetry, ex);
+						log.error("Outbox 事件重试耗尽已转入 DEAD：id={} topic={} retries={} error={}",
+							event.id(), event.topic(), nextRetry, err, ex);
 					} else {
 						long backoff = computeBackoffMs(nextRetry);
 						store.markRetry(event.id(), workerId, nextRetry, clock.instant().plusMillis(backoff), err);
 						log.warn("Outbox 事件投递失败，将在 {}ms 后第 {} 次重试：id={} topic={} err={}",
-							backoff, nextRetry, event.id(), event.topic(), err);
+							backoff, nextRetry, event.id(), event.topic(), err, ex);
 					}
 				}
 			}
@@ -113,6 +128,101 @@ public class OutboxRelay implements SmartLifecycle, AutoCloseable {
 				}
 			});
 		}
+	}
+
+	/**
+	 * 构造结构化脱敏诊断摘要（落库 {@code last_error} 用，限制 256 字节）：
+	 * 保留根因异常类、业务错误码（{@link ServiceException}）、MDC {@code traceId} 与脱敏后的精简原因，
+	 * 兼顾生产可排障与敏感信息保护；完整异常堆栈保留在应用日志中。
+	 */
+	static String formatLastError(Throwable ex) {
+		Throwable root = rootCauseOf(ex);
+		Integer errorCode = findErrorCode(ex);
+		String traceId = MDC.get("traceId");
+		StringBuilder header = new StringBuilder();
+		if (root == ex) {
+			header.append(ex.getClass().getName());
+		} else {
+			header.append(ex.getClass().getSimpleName()).append('/').append(root.getClass().getName());
+		}
+		if (errorCode != null || (traceId != null && !traceId.isBlank())) {
+			header.append(" [");
+			boolean needSpace = false;
+			if (errorCode != null) {
+				header.append("code=").append(errorCode);
+				needSpace = true;
+			}
+			if (traceId != null && !traceId.isBlank()) {
+				if (needSpace) {
+					header.append(' ');
+				}
+				header.append("trace=").append(traceId.trim());
+			}
+			header.append(']');
+		}
+		String rawMsg = root.getMessage();
+		if (rawMsg == null || rawMsg.isBlank()) {
+			rawMsg = ex.getMessage();
+		}
+		String sanitized = sanitizeMessage(rawMsg);
+		String full = sanitized.isEmpty() ? header.toString() : header + ": " + sanitized;
+		return truncateUtf8(full, MAX_ERROR_BYTES);
+	}
+
+	private static Throwable rootCauseOf(Throwable ex) {
+		Throwable curr = ex;
+		for (int depth = 0; depth < 16 && curr.getCause() != null && curr.getCause() != curr; depth++) {
+			curr = curr.getCause();
+		}
+		return curr;
+	}
+
+	private static Integer findErrorCode(Throwable ex) {
+		Throwable curr = ex;
+		for (int depth = 0; depth < 16 && curr != null; depth++) {
+			if (curr instanceof ServiceException se && se.getResultCode() != null) {
+				return se.getResultCode().getCode();
+			}
+			if (curr.getCause() == curr) {
+				break;
+			}
+			curr = curr.getCause();
+		}
+		return null;
+	}
+
+	private static String sanitizeMessage(String message) {
+		if (message == null || message.isBlank()) {
+			return "";
+		}
+		String s = message.replace('\r', ' ').replace('\n', ' ').replace('\t', ' ').trim();
+		s = JWT_PATTERN.matcher(s).replaceAll("***");
+		s = AUTH_SCHEME_PATTERN.matcher(s).replaceAll("$1***");
+		s = SECRET_KV_PATTERN.matcher(s).replaceAll("$1***");
+		s = MOBILE_PATTERN.matcher(s).replaceAll("1***");
+		s = EMAIL_PATTERN.matcher(s).replaceAll("***@***");
+		return s;
+	}
+
+	private static String truncateUtf8(String value, int maxBytes) {
+		byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
+		if (bytes.length <= maxBytes) {
+			return value;
+		}
+		int len = 0;
+		StringBuilder sb = new StringBuilder(maxBytes);
+		for (int i = 0; i < value.length(); ) {
+			int cp = value.codePointAt(i);
+			int charCount = Character.charCount(cp);
+			int cpBytes = cp <= 0x7F ? 1 : (cp <= 0x7FF ? 2 : (cp <= 0xFFFF ? 3 : 4));
+			if (len + cpBytes > maxBytes) {
+				break;
+			}
+			sb.appendCodePoint(cp);
+			len += cpBytes;
+			i += charCount;
+		}
+		return sb.toString();
 	}
 
 	private long computeBackoffMs(int retryAttempt) {

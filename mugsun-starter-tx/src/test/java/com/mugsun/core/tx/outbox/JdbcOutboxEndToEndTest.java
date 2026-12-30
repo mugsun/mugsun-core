@@ -1,6 +1,10 @@
 package com.mugsun.core.tx.outbox;
 
+import com.mugsun.core.mq.template.MqTemplate;
+import com.mugsun.core.mq.transport.LocalMqTransport;
 import com.mugsun.core.tool.context.TenantContextHolder;
+import com.mugsun.core.tool.exception.ServiceException;
+import org.slf4j.MDC;
 import com.mugsun.core.tx.coordinator.LocalTxCoordinator;
 import com.mugsun.core.tx.coordinator.SeataXidBridge;
 import com.mugsun.core.tx.coordinator.SpringTransactionBridge;
@@ -162,6 +166,81 @@ class JdbcOutboxEndToEndTest {
 		} catch (Throwable t) {
 			throw new RuntimeException(t);
 		}
+	}
+
+	@Test
+	@DisplayName("本地 MQ 消费事务回滚后事件仍待重试，原事件 ID 再投成功后才进入 SENT")
+	void localMqFailureRetriesWithSameEventIdAfterConsumerRollback() {
+		MqTemplate mq = new MqTemplate(new LocalMqTransport(), "local:");
+		OutboxPublisher publisher = MqOutboxPublisherFactory.from(mq);
+		OutboxEvent event = OutboxEvent.pending("orders", "paid", "order", "o1", "", "{}", Map.of());
+		outboxStore.insert(event);
+		IdempotentConsumerGuard guard = new IdempotentConsumerGuard(processedStore);
+		AtomicInteger attempts = new AtomicInteger();
+		AtomicInteger successfulConsumer = new AtomicInteger();
+		mq.subscribe("orders", message -> inTxGuard(guard, "billing", message.id(), () -> {
+			assertThat(message.id()).isEqualTo(event.id());
+			jdbc.update("INSERT INTO biz_order (id, amount) VALUES (?, ?)", "o1", 100);
+			if (attempts.incrementAndGet() == 1) {
+				throw new IllegalStateException("billing unavailable");
+			}
+		}));
+		mq.subscribe("orders", message -> inTxGuard(guard, "audit", message.id(), successfulConsumer::incrementAndGet));
+
+		Instant now = event.createdAt().plusSeconds(1);
+		OutboxRelay first = new OutboxRelay(outboxStore, publisher, "w1", 1, 2, 100, 1000, 60_000,
+			Clock.fixed(now, ZoneOffset.UTC));
+		assertThat(first.pollOnce()).isZero();
+		assertThat(jdbc.queryForObject("SELECT status FROM sys_tx_outbox", String.class)).isEqualTo("PENDING");
+		assertThat(jdbc.queryForObject("SELECT retry_count FROM sys_tx_outbox", Integer.class)).isOne();
+		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM biz_order", Integer.class)).isZero();
+		assertThat(successfulConsumer.get()).isOne();
+
+		OutboxRelay retry = new OutboxRelay(outboxStore, publisher, "w2", 1, 2, 100, 1000, 60_000,
+			Clock.fixed(now.plusSeconds(1), ZoneOffset.UTC));
+		assertThat(retry.pollOnce()).isOne();
+		assertThat(jdbc.queryForObject("SELECT status FROM sys_tx_outbox", String.class)).isEqualTo("SENT");
+		assertThat(jdbc.queryForObject("SELECT last_error FROM sys_tx_outbox", String.class)).isEmpty();
+		assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM biz_order", Integer.class)).isOne();
+		assertThat(attempts.get()).isEqualTo(2);
+		assertThat(successfulConsumer.get()).isOne();
+	}
+
+	@Test
+	@DisplayName("Outbox 错误列保留根因类、错误码、traceId 与脱敏摘要（<=256B），同时脱敏口令与令牌")
+	void structuredSanitizedLastErrorPreservesDiagnosticsAndMasksSecrets() {
+		MqTemplate mq = new MqTemplate(new LocalMqTransport(), "");
+		OutboxEvent event = OutboxEvent.pending("orders", "", "order", "o1", "", "{}", Map.of());
+		outboxStore.insert(event);
+		mq.subscribe("orders", message -> {
+			throw new RuntimeException("outer", new ServiceException(
+				"upstream fail password=s3cr3t! Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig "
+					+ "accessToken=tok123 user@example.com 13800138000 " + "x".repeat(300)));
+		});
+		MDC.put("traceId", "tr-9988");
+		try {
+			OutboxRelay relay = new OutboxRelay(outboxStore, MqOutboxPublisherFactory.from(mq),
+				"worker", 1, 0, 100, 1000, 60_000, Clock.fixed(event.createdAt().plusSeconds(1), ZoneOffset.UTC));
+			assertThat(relay.pollOnce()).isZero();
+		} finally {
+			MDC.remove("traceId");
+		}
+		String lastError = jdbc.queryForObject("SELECT last_error FROM sys_tx_outbox WHERE id = ?",
+			String.class, event.id());
+		assertThat(lastError)
+			.contains("ServiceException")
+			.contains("code=400")
+			.contains("trace=tr-9988")
+			.contains("password=***")
+			.contains("Bearer ***")
+			.contains("accessToken=***")
+			.contains("***@***")
+			.doesNotContain("s3cr3t!")
+			.doesNotContain("eyJhbGciOiJIUzI1NiJ9")
+			.doesNotContain("tok123")
+			.doesNotContain("user@example.com")
+			.doesNotContain("13800138000");
+		assertThat(lastError.getBytes(java.nio.charset.StandardCharsets.UTF_8).length).isLessThanOrEqualTo(256);
 	}
 
 	@Test

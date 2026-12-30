@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 
@@ -95,7 +96,7 @@ class MugsunOutboxAutoConfigurationTest {
 				ctx.getBean(OutboxPublisher.class).publish(event);
 
 				ArgumentCaptor<MqMessage> captor = ArgumentCaptor.forClass(MqMessage.class);
-				verify(mqTemplate).send(captor.capture());
+				verify(mqTemplate).sendChecked(captor.capture());
 				MqMessage sent = captor.getValue();
 				assertThat(sent.id()).isEqualTo("evt-1");
 				assertThat(sent.topic()).isEqualTo("mugsun.tenant.events");
@@ -121,6 +122,40 @@ class MugsunOutboxAutoConfigurationTest {
 			assertThat(ctx).hasSingleBean(OutboxPublisher.class);
 			assertThat(ctx).hasSingleBean(OutboxRelay.class);
 			assertThat(ctx).hasSingleBean(OutboxTemplate.class);
+		});
+	}
+
+	@Test
+	@DisplayName("自动桥接本地 MQ 时，无订阅者或部分消费失败均向发布方抛错，其余订阅者仍收到消息")
+	void localPublisherReportsMissingAndFailingConsumers() {
+		contextRunner.withPropertyValues("mugsun.mq.topic-prefix=local:").run(ctx -> {
+			OutboxPublisher publisher = ctx.getBean(OutboxPublisher.class);
+			MqTemplate mq = ctx.getBean(MqTemplate.class);
+			OutboxEvent event = OutboxEvent.pending("orders", "paid", "order", "o1", "", "{}", Map.of());
+			assertThatThrownBy(() -> publisher.publish(event)).isInstanceOf(IllegalStateException.class)
+				.hasMessageContaining("local:orders");
+
+			RuntimeException failure = new IllegalStateException("consumer failed");
+			List<MqMessage> received = new ArrayList<>();
+			mq.subscribe("orders", message -> { throw failure; });
+			mq.subscribe("orders", received::add);
+			assertThatThrownBy(() -> publisher.publish(event)).isSameAs(failure);
+			assertThat(received).extracting(MqMessage::id).containsExactly(event.id());
+			assertThat(received.getFirst().topic()).isEqualTo("local:orders");
+			// 普通本地发送仍隔离异常。
+			assertThat(mq.send("orders", "{}")).isNotBlank();
+			assertThat(received).hasSize(2);
+		});
+	}
+
+	@Test
+	@DisplayName("AUTO 无 Redis 回退本地时，无订阅者同样报错")
+	void autoFallbackUsesCheckedLocalDelivery() {
+		contextRunner.withPropertyValues("mugsun.mq.type=auto").run(ctx -> {
+			OutboxEvent event = OutboxEvent.pending("orders", "", "order", "o1", "", "{}", Map.of());
+			OutboxPublisher publisher = ctx.getBean(OutboxPublisher.class);
+			assertThatThrownBy(() -> publisher.publish(event)).isInstanceOf(IllegalStateException.class)
+				.hasMessageContaining("没有匹配的订阅者");
 		});
 	}
 

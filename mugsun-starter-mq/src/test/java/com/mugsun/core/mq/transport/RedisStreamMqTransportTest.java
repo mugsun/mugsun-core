@@ -1,11 +1,15 @@
 package com.mugsun.core.mq.transport;
 
+import com.mugsun.core.mq.annotation.MqListener;
 import com.mugsun.core.mq.broadcast.RedisPubSubBroadcaster;
+import com.mugsun.core.mq.config.MqListenerRegistrar;
 import com.mugsun.core.mq.message.MqMessage;
+import com.mugsun.core.mq.template.MqTemplate;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.springframework.data.domain.Range;
 import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
 import org.springframework.data.redis.connection.stream.Consumer;
@@ -92,6 +96,47 @@ class RedisStreamMqTransportTest {
 		} finally {
 			consumer.close();
 			producer.close();
+		}
+	}
+
+	@Test
+	@DisplayName("制表符监听器先读取并确认后，空格监听器仍能收到之前的空格消息")
+	void whitespaceTagsDoNotCompeteAcrossRegistrars() throws Exception {
+		String prefix = "test:mq:" + UUID.randomUUID() + ":";
+		String topic = prefix + "orders";
+		List<String> received = new CopyOnWriteArrayList<>();
+		CountDownLatch tabReceived = new CountDownLatch(1);
+		CountDownLatch spaceReceived = new CountDownLatch(1);
+		Object tab = new Object() {
+			@MqListener(topic = "orders", tag = "\t")
+			public void onTab(MqMessage message) {
+				received.add("tab:" + message.payload());
+				tabReceived.countDown();
+			}
+		};
+		Object space = new Object() {
+			@MqListener(topic = "orders", tag = " ")
+			public void onSpace(MqMessage message) {
+				received.add("space:" + message.payload());
+				spaceReceived.countDown();
+			}
+		};
+		try (var first = new RedisStreamMqTransport(redis, opts("default", "tab", 1, 10));
+			 var second = new RedisStreamMqTransport(redis, opts("default", "space", 1, 10))) {
+			MqTemplate producer = new MqTemplate(first, prefix);
+			new MqListenerRegistrar(new StaticListableBeanFactory(Map.of("tab", tab)), producer)
+				.afterSingletonsInstantiated();
+			new MqListenerRegistrar(new StaticListableBeanFactory(Map.of("space", space)), new MqTemplate(second, prefix))
+				.afterSingletonsInstantiated();
+			first.start();
+			producer.send("orders", " ", "first");
+			producer.send("orders", "\t", "second");
+			assertThat(tabReceived.await(5, TimeUnit.SECONDS)).isTrue();
+			awaitZeroPending(topic, MqListenerRegistrar.tagGroup("\t"));
+			second.start();
+			assertThat(spaceReceived.await(5, TimeUnit.SECONDS)).isTrue();
+			awaitZeroPending(topic, MqListenerRegistrar.tagGroup(" "));
+			assertThat(received).containsExactly("tab:second", "space:first");
 		}
 	}
 

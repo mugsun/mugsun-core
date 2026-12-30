@@ -72,6 +72,51 @@ class MugsunDatasourceAutoConfigurationTest {
 	}
 
 	@Test
+	@DisplayName("关闭路由不解析唯一数据源，Redis 与指标候选不唯一时跳过适配器")
+	void disabledRoutingAllowsMultipleCandidatesWithoutPrimary() {
+		nonWebRunner
+			.withBean("poolA", DataSource.class, () -> mock(DataSource.class))
+			.withBean("poolB", DataSource.class, () -> mock(DataSource.class))
+			.withBean("redisA", StringRedisTemplate.class, () -> mock(StringRedisTemplate.class))
+			.withBean("redisB", StringRedisTemplate.class, () -> mock(StringRedisTemplate.class))
+			.withBean("metricsA", MeterRegistry.class, SimpleMeterRegistry::new)
+			.withBean("metricsB", MeterRegistry.class, SimpleMeterRegistry::new)
+			.run(ctx -> {
+				assertThat(ctx).hasNotFailed().hasSingleBean(ReadOnlyReplicaAspect.class)
+					.hasSingleBean(ReadReplicaHealthTracker.class).hasSingleBean(WriteStickyTracker.class)
+					.doesNotHaveBean(WriteStickyStore.class).doesNotHaveBean(ReplicaMetricsRegistrar.class);
+				assertThat(ctx.getBean(ReadReplicaHealthTracker.class).isRunning()).isFalse();
+			});
+	}
+
+	@Test
+	@DisplayName("默认关闭路由时不会提前实例化延迟加载的数据源")
+	void disabledRoutingDoesNotResolveLazyDataSource() {
+		nonWebRunner.withBean("lazyPool", DataSource.class, () -> {
+			throw new AssertionError("不应解析未启用的路由数据源");
+		}, definition -> definition.setLazyInit(true)).run(ctx ->
+			assertThat(ctx).hasNotFailed().hasSingleBean(ReadOnlyReplicaAspect.class)
+				.hasSingleBean(ReadReplicaHealthTracker.class));
+	}
+
+	@Test
+	@DisplayName("开启路由后多数据源按首选 Flex 数据源选库")
+	void enabledRoutingUsesPrimaryFlexDataSource() {
+		FlexDataSource flex = mock(FlexDataSource.class);
+		when(flex.getDataSourceMap()).thenReturn(Map.of("replica1", mock(DataSource.class)));
+		nonWebRunner.withUserConfiguration(AopProxyTestConfig.class)
+			.withBean("other", DataSource.class, () -> mock(DataSource.class))
+			.withBean("routing", DataSource.class, () -> flex, definition -> definition.setPrimary(true))
+			.withPropertyValues("mugsun.datasource.read-replica.enabled=true",
+				"mugsun.datasource.read-replica.keys=replica1",
+				"mugsun.datasource.read-replica.health-check-enabled=false")
+			.run(ctx -> {
+				assertThat(ctx).hasNotFailed();
+				assertThat(ctx.getBean(ExternalReadService.class).currentKey()).isEqualTo("replica1");
+			});
+	}
+
+	@Test
 	@DisplayName("Servlet 应用注册 WriteStickyFilter，且存在 Redis 与 Micrometer 时自动接入远端存储与指标")
 	void servletAppWithRedisAndMicrometerWiresAllComponents() {
 		SimpleMeterRegistry meterRegistry = new SimpleMeterRegistry();

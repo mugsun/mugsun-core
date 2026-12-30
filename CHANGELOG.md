@@ -6,8 +6,32 @@
 
 ## [Unreleased]
 
+### 变更
+
+- `mugsun-starter-mq`：非安全字符或超长标签派生消费组改用定长 SHA-256 哈希后缀
+  （`tag-[prefix]~<16hex>`），安全字符组名（`[A-Za-z0-9_-]`，≤48 字符）保持不变；
+  纯空白标签独立分组，仅空字符串匹配全部消息
+- `mugsun-starter-tx`：Outbox 桥接本地 MQ 改为严格投递（`sendChecked`），
+  无匹配订阅者或消费失败会触发重试与死信，与 `mugsun-starter-mq` 配套升级；
+  `last_error` 保存结构化脱敏诊断（根因类、错误码、traceId 与 ≤256B 脱敏摘要）
+- 破坏性变更：`mugsun-starter-trace` 移除 `MugsunTraceAutoConfiguration`
+  顶层公开方法 `mugsunTracePropagationInterceptor()`，改按 `spring-web`
+  类路径条件装配，直接调用方请改为按需注入同名 Bean
+- `mugsun-starter-mq`：`RedisStreamMqTransport.isRunning()` 专指生命周期状态，
+  新增 `areWorkersHealthy()` 检查消费线程存活
+
 ### 修复
 
+- `mugsun-starter-mq`：Redis Stream 建组与 `NOGROUP` 补组失败退避重试，
+  消费线程异常退出自动重建，停机重启围栏防旧线程误认领/确认，
+  `trimAckedOnly` 增加近似 `MAXLEN ~` 硬顶兜底防僵尸消费组致 OOM
+- `mugsun-starter-http`：声明式客户端静态解析幂等动词（fail-closed、忽略大小写、
+  支持父接口继承、拦截动态 `HttpMethod`/`Optional<HttpMethod>`），保留自定义
+  请求工厂重试能力，重试改为指数退避+抖动并尊重 `Retry-After`，舱壁信号量
+  收窄至单次尝试内避免退避等待占槽
+- `mugsun-starter-tx`：`SeataTxCoordinator` 提交失败不再二次终结，保留原异常与 XID
+- `mugsun-starter-datasource`：关闭读写分离时不解析数据源，Redis 与 Micrometer
+  子装配改用 `@ConditionalOnSingleCandidate`，并修复单测 Gauge 弱引用 GC 抖动
 - `mugsun-starter-datasource`：为 Micrometer 只读副本健康度与延迟 `Gauge` 启用
   `strongReference(true)`，防止临时 Lambda 被 GC 回收后指标退化为 `NaN`
 

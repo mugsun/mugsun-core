@@ -91,9 +91,11 @@ class ReadReplicaHealthTrackerTest {
 		ReplicaMetricsRegistrar registrar = (key, healthySupplier, lagSupplier) -> {
 			Gauge.builder(ReadReplicaHealthTracker.METRIC_HEALTHY, healthySupplier, s -> s.getAsBoolean() ? 1.0 : 0.0)
 				.tag("key", key)
+				.strongReference(true)
 				.register(registry);
 			Gauge.builder(ReadReplicaHealthTracker.METRIC_LAG_SECONDS, lagSupplier, java.util.function.DoubleSupplier::getAsDouble)
 				.tag("key", key)
+				.strongReference(true)
 				.register(registry);
 		};
 		ReadReplicaHealthTracker tracker = new ReadReplicaHealthTracker(flex, props, registrar);

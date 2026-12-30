@@ -36,7 +36,7 @@ import java.time.Duration;
  * <ul>
  * <li>Servlet 应用注册 {@link TraceServletFilter}，WebFlux 应用注册 {@link TraceWebFilter}
  * （两栈互斥由应用类型决定，与 i18n starter 的 Servlet 子装配同形）；</li>
- * <li>出站传播拦截器 {@link TracePropagationClientInterceptor} 始终注册成 Bean，
+ * <li>有 spring-web 时注册出站传播拦截器 {@link TracePropagationClientInterceptor}，
  * mugsun-starter-http 收集拦截器 Bean 时会自动带上它；</li>
  * <li>OTLP 导出默认关：{@code mugsun.trace.otlp.enabled=true} 且类路径上有 micrometer-tracing-otel 桥与
  * OTLP 导出器时，装配 SDK tracer 提供方、无损桥接 W3C {@code TraceSegment} 的观察处理器与批量导出器，
@@ -54,11 +54,16 @@ public class MugsunTraceAutoConfiguration {
 		return new TraceResolver(properties.isSampled());
 	}
 
-	/** 出站传播拦截器：http starter 的拦截器链靠收集本类型的 Bean 衔接（按名缺失才不注册，允许替换实现） */
-	@Bean(name = "mugsunTracePropagationInterceptor")
-	@ConditionalOnMissingBean(name = "mugsunTracePropagationInterceptor")
-	public TracePropagationClientInterceptor mugsunTracePropagationInterceptor() {
-		return new TracePropagationClientInterceptor();
+	/** 隔离 spring-web 返回类型；非 Web 应用也可以只使用出站 HTTP 客户端。 */
+	@Configuration(proxyBeanMethods = false)
+	@ConditionalOnClass(name = "org.springframework.http.client.ClientHttpRequestInterceptor")
+	static class ClientTraceConfiguration {
+
+		@Bean(name = "mugsunTracePropagationInterceptor")
+		@ConditionalOnMissingBean(name = "mugsunTracePropagationInterceptor")
+		TracePropagationClientInterceptor mugsunTracePropagationInterceptor() {
+			return new TracePropagationClientInterceptor();
+		}
 	}
 
 	/** 只在 Servlet 应用里才有的入站过滤器 */

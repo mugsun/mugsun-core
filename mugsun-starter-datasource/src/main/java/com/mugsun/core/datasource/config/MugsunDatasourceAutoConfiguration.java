@@ -15,9 +15,9 @@ import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnSingleCandidate;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -32,8 +32,8 @@ import java.util.function.DoubleSupplier;
  * <ul>
  *   <li>始终装配 {@link ReadReplicaHealthTracker}、{@link ReadOnlyReplicaAspect} 与 {@link WriteStickyTracker}，
  *       所有 Bean 均支持 {@code @ConditionalOnMissingBean} 覆盖；</li>
- *   <li>存在 Redis 时自动装配 {@link RedisWriteStickyStore}，缺失时自动降级本地有界 TTL 缓存；</li>
- *   <li>存在 Micrometer {@code MeterRegistry} 时自动暴露副本健康度与复制延迟指标；</li>
+ *   <li>Redis 模板有唯一候选时装配 {@link RedisWriteStickyStore}，否则降级本地有界 TTL 缓存；</li>
+ *   <li>Micrometer {@code MeterRegistry} 有唯一候选时暴露副本健康度与复制延迟指标；</li>
  *   <li>仅在 Servlet Web 应用中注册 {@link WriteStickyFilter}，非 Servlet 应用零 Web 依赖。</li>
  * </ul>
  */
@@ -50,27 +50,27 @@ import java.util.function.DoubleSupplier;
 @EnableConfigurationProperties(ReadReplicaProperties.class)
 public class MugsunDatasourceAutoConfiguration {
 
-	/** Redis 粘滞存储子装配：仅在类路径存在 Spring Data Redis 且容器存在 {@code StringRedisTemplate} 时启用。 */
+	/** Redis 粘滞存储子装配：需要唯一可注入的 {@code StringRedisTemplate}。 */
 	@Configuration(proxyBeanMethods = false)
 	@ConditionalOnClass(name = "org.springframework.data.redis.core.StringRedisTemplate")
 	static class RedisWriteStickyConfiguration {
 
 		@Bean(name = "mugsunRedisWriteStickyStore")
 		@ConditionalOnMissingBean(WriteStickyStore.class)
-		@ConditionalOnBean(StringRedisTemplate.class)
+		@ConditionalOnSingleCandidate(StringRedisTemplate.class)
 		WriteStickyStore mugsunRedisWriteStickyStore(StringRedisTemplate redisTemplate) {
 			return new RedisWriteStickyStore(redisTemplate);
 		}
 	}
 
-	/** Micrometer 指标注册子装配：仅在类路径存在 Micrometer 且容器存在 {@code MeterRegistry} 时启用。 */
+	/** Micrometer 指标注册子装配：需要唯一可注入的 {@code MeterRegistry}。 */
 	@Configuration(proxyBeanMethods = false)
 	@ConditionalOnClass(name = "io.micrometer.core.instrument.MeterRegistry")
 	static class MicrometerReplicaMetricsConfiguration {
 
 		@Bean(name = "mugsunMicrometerReplicaMetricsRegistrar")
 		@ConditionalOnMissingBean(ReplicaMetricsRegistrar.class)
-		@ConditionalOnBean(MeterRegistry.class)
+		@ConditionalOnSingleCandidate(MeterRegistry.class)
 		ReplicaMetricsRegistrar mugsunMicrometerReplicaMetricsRegistrar(MeterRegistry meterRegistry) {
 			return (key, healthySupplier, lagSecondsSupplier) -> {
 				Gauge.builder(ReadReplicaHealthTracker.METRIC_HEALTHY, healthySupplier,

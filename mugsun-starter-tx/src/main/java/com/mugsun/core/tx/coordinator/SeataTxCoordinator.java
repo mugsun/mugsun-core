@@ -19,7 +19,7 @@ public class SeataTxCoordinator implements TxCoordinator {
 	private final Method getCurrentOrCreate;
 	private final Method getCurrent;
 
-	private SeataTxCoordinator(Class<?> contextClass) throws NoSuchMethodException {
+	SeataTxCoordinator(Class<?> contextClass) throws NoSuchMethodException {
 		this.getCurrentOrCreate = contextClass.getMethod("getCurrentOrCreate");
 		this.getCurrent = contextClass.getMethod("getCurrent");
 	}
@@ -49,18 +49,32 @@ public class SeataTxCoordinator implements TxCoordinator {
 		String xid = (String) invoke(getXid, tx);
 		String previous = TxContext.bind(xid);
 		try {
-			T result = action.execute();
-			invoke(commit, tx);
-			return result;
-		} catch (Throwable ex) {
-			if (spec.shouldRollback(ex)) {
-				invoke(rollback, tx);
-			} else {
-				invoke(commit, tx);
+			T result;
+			try {
+				result = action.execute();
+			} catch (Throwable businessFailure) {
+				finish(spec.shouldRollback(businessFailure) ? rollback : commit, tx, xid, businessFailure);
+				throw businessFailure;
 			}
-			throw ex;
+			// 提交异常时结果未知，不再按业务异常决定第二次终结。
+			finish(commit, tx, xid, null);
+			return result;
 		} finally {
 			TxContext.restore(previous);
+		}
+	}
+
+	private static void finish(Method operation, Object tx, String xid, Throwable businessFailure) throws Throwable {
+		try {
+			invoke(operation, tx);
+		} catch (Throwable failure) {
+			failure.addSuppressed(new IllegalStateException("Seata " + operation.getName() + " 失败，XID=" + xid));
+			if (businessFailure == null) {
+				throw failure;
+			}
+			if (failure != businessFailure) {
+				businessFailure.addSuppressed(failure);
+			}
 		}
 	}
 

@@ -10,6 +10,11 @@ public interface MqTransport {
 	/** 发送一条消息，返回消息标识 */
 	String send(MqMessage message);
 
+	/** 发布失败时向调用方抛出异常。由中间件接管的传输沿用原发送语义。 */
+	default String sendChecked(MqMessage message) {
+		return send(message);
+	}
+
 	/** 使用默认消费组订阅指定主题（已拼接前缀） */
 	void subscribe(String topic, MqConsumer consumer);
 

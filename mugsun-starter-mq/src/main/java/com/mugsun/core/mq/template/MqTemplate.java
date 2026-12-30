@@ -33,6 +33,11 @@ public class MqTemplate {
 		return transport.send(qualified);
 	}
 
+	/** 用于 Outbox 等需要确认投递的调用方，本地传输无匹配订阅者或消费失败时抛出异常。 */
+	public String sendChecked(MqMessage message) {
+		return transport.sendChecked(qualify(Objects.requireNonNull(message, "message must not be null")));
+	}
+
 	public void subscribe(String topic, MqConsumer consumer) {
 		transport.subscribe(qualifyTopic(topic), consumer);
 	}

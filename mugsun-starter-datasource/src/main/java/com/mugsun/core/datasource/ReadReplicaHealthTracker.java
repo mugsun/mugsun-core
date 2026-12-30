@@ -81,7 +81,8 @@ public class ReadReplicaHealthTracker implements SmartLifecycle, AutoCloseable {
 	public ReadReplicaHealthTracker(ObjectProvider<DataSource> dataSourceProvider,
 									ReadReplicaProperties properties,
 									ObjectProvider<ReplicaMetricsRegistrar> metricsRegistrarProvider) {
-		this(dataSourceProvider == null ? null : dataSourceProvider.getIfAvailable(),
+		this(properties != null && properties.isEnabled() && dataSourceProvider != null
+				? dataSourceProvider.getIfAvailable() : null,
 			properties,
 			metricsRegistrarProvider == null ? null : metricsRegistrarProvider.getIfAvailable());
 	}

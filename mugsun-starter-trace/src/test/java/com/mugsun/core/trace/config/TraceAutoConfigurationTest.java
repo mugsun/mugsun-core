@@ -6,6 +6,7 @@ import com.mugsun.core.trace.web.TraceServletFilter;
 import com.mugsun.core.trace.web.TraceWebFilter;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
+import org.springframework.boot.test.context.FilteredClassLoader;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.boot.test.context.runner.ReactiveWebApplicationContextRunner;
 import org.springframework.boot.test.context.runner.WebApplicationContextRunner;
@@ -17,6 +18,26 @@ class TraceAutoConfigurationTest {
 
 	private final ApplicationContextRunner baseRunner = new ApplicationContextRunner()
 		.withConfiguration(AutoConfigurations.of(MugsunTraceAutoConfiguration.class));
+
+	@Test
+	void startsWithoutSpringWeb() {
+		baseRunner.withClassLoader(new FilteredClassLoader("org.springframework.http", "org.springframework.web",
+				"jakarta.servlet"))
+			.run(context -> {
+				assertThat(context).hasNotFailed().hasSingleBean(TraceResolver.class);
+				assertThat(context).doesNotHaveBean("mugsunTracePropagationInterceptor");
+			});
+	}
+
+	@Test
+	void nonWebClientStillPropagatesTracesWithoutServletOrWebFlux() {
+		baseRunner.withClassLoader(new FilteredClassLoader("jakarta.servlet", "org.springframework.web.servlet",
+				"org.springframework.web.reactive"))
+			.run(context -> {
+				assertThat(context).hasNotFailed().hasSingleBean(TracePropagationClientInterceptor.class);
+				assertThat(context).doesNotHaveBean("mugsunTraceServletFilter").doesNotHaveBean("mugsunTraceWebFilter");
+			});
+	}
 
 	@Test
 	void servletAppRegistersServletFilterOnly() {

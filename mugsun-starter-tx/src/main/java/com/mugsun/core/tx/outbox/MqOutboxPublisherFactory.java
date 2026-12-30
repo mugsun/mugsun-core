@@ -40,7 +40,7 @@ final class MqOutboxPublisherFactory {
 				event.payload(),
 				headers,
 				event.createdAt().toEpochMilli());
-			mqTemplate.send(msg);
+			mqTemplate.sendChecked(msg);
 			log.debug("Outbox 事件已投递 MQ topic={} tag={} id={}", event.topic(), event.tag(), event.id());
 		};
 	}

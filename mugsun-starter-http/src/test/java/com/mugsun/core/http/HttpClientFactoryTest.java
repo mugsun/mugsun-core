@@ -9,11 +9,13 @@ import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.client.ClientHttpRequestInterceptor;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.mock.env.MockEnvironment;
 import org.springframework.web.client.HttpServerErrorException;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.service.annotation.GetExchange;
+import org.springframework.web.service.annotation.HttpExchange;
 import org.springframework.web.service.annotation.PostExchange;
 
 import java.io.OutputStream;
@@ -22,8 +24,10 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -51,8 +55,14 @@ class HttpClientFactoryTest {
 
 	private final CountDownLatch slowRelease = new CountDownLatch(1);
 
+	public interface BaseReadApi {
+
+		@GetExchange("/flaky")
+		String inheritedFlakyGet();
+	}
+
 	@HttpClient(name = "ping")
-	public interface PingApi {
+	public interface PingApi extends BaseReadApi {
 
 		@GetExchange("/ping/{name}")
 		String ping(@PathVariable String name);
@@ -63,6 +73,18 @@ class HttpClientFactoryTest {
 		@GetExchange("/flaky")
 		String flaky();
 
+		@HttpExchange(method = "get", url = "/flaky")
+		String lowerCaseGet();
+
+		@GetExchange("/flaky")
+		String dynamic(HttpMethod method);
+
+		@GetExchange("/flaky")
+		String optionalVerb(Optional<HttpMethod> method);
+
+		@GetExchange("/retry-after")
+		String retryAfter();
+
 		@PostExchange("/echo")
 		String echo(@RequestBody String body);
 
@@ -71,6 +93,20 @@ class HttpClientFactoryTest {
 
 		@GetExchange("/slow")
 		String slow();
+	}
+
+	@HttpClient
+	@HttpExchange(method = "POST")
+	public interface TypeMappedPostApi {
+		@HttpExchange("/flaky")
+		String inheritedPost();
+	}
+
+	@HttpClient
+	@HttpExchange(method = "GET")
+	public interface TypeMappedGetApi {
+		@HttpExchange("/flaky")
+		String inheritedGet();
 	}
 
 	@HttpClient(name = "byprop", baseUrlProperty = "test.ping.base-url")
@@ -108,6 +144,15 @@ class HttpClientFactoryTest {
 				}
 			} else {
 				respond(exchange, 500, "boom", "text/plain");
+			}
+		});
+		server.createContext("/retry-after", exchange -> {
+			int n = increment("retry-after");
+			if (n == 1) {
+				exchange.getResponseHeaders().set(HttpHeaders.RETRY_AFTER, "1");
+				respond(exchange, 429, "slow down", "text/plain");
+			} else {
+				respond(exchange, 200, "after-wait:" + n, "text/plain");
 			}
 		});
 		server.createContext("/echo", exchange -> {
@@ -208,6 +253,108 @@ class HttpClientFactoryTest {
 		PingApi api = new HttpClientFactory(properties()).create(PingApi.class);
 		assertThatThrownBy(api::flakyPost).isInstanceOf(HttpServerErrorException.class);
 		assertThat(hits.get("flaky-post").get()).isEqualTo(1);
+	}
+
+	@Test
+	void dynamicAndOptionalHttpMethodParametersAreNotRetriedByDefault() {
+		PingApi api = new HttpClientFactory(properties()).create(PingApi.class);
+		assertThatThrownBy(() -> api.dynamic(HttpMethod.POST)).isInstanceOf(HttpServerErrorException.class);
+		assertThat(hits.get("flaky-post").get()).isOne();
+
+		flakyHits.set(0);
+		assertThatThrownBy(() -> api.dynamic(HttpMethod.GET)).isInstanceOf(HttpServerErrorException.class);
+		assertThat(flakyHits.get()).isOne();
+
+		assertThatThrownBy(() -> api.optionalVerb(Optional.of(HttpMethod.POST)))
+			.isInstanceOf(HttpServerErrorException.class);
+		assertThat(hits.get("flaky-post").get()).isEqualTo(2);
+
+		flakyHits.set(0);
+		assertThatThrownBy(() -> api.optionalVerb(Optional.of(HttpMethod.GET)))
+			.isInstanceOf(HttpServerErrorException.class);
+		assertThat(flakyHits.get()).isOne();
+
+		flakyHits.set(0);
+		assertThatThrownBy(() -> api.optionalVerb(Optional.empty()))
+			.isInstanceOf(HttpServerErrorException.class);
+		assertThat(flakyHits.get()).isOne();
+	}
+
+	@Test
+	void typeLevelAndInheritedInterfaceMappingsPreserveIdempotencySemantics() throws Exception {
+		TypeMappedPostApi postApi = new HttpClientFactory(properties()).create(TypeMappedPostApi.class);
+		assertThatThrownBy(postApi::inheritedPost).isInstanceOf(HttpServerErrorException.class);
+		assertThat(hits.get("flaky-post").get()).isOne();
+
+		flakyHits.set(0);
+		TypeMappedGetApi getApi = new HttpClientFactory(properties()).create(TypeMappedGetApi.class);
+		assertThat(getApi.inheritedGet()).isEqualTo("recovered:2");
+
+		flakyHits.set(0);
+		PingApi child = new HttpClientFactory(properties()).create(PingApi.class);
+		assertThat(child.inheritedFlakyGet()).isEqualTo("recovered:2");
+
+		// 静态动词解析忽略大小写（小写 get 同样识别为幂等 GET；SimpleClientHttpRequestFactory 对非大写动词受 JDK 约束，
+		// 用标准工厂包装或直接校验静态解析均可验证）
+		assertThat(HttpClientFactory.resolveStaticMethod(PingApi.class, PingApi.class.getMethod("lowerCaseGet")))
+			.isEqualTo(HttpMethod.GET);
+		HttpClientCustomizer upperCaseFactory = (builder, name, url) ->
+			builder.requestFactory((uri, method) -> new SimpleClientHttpRequestFactory()
+				.createRequest(uri, HttpMethod.valueOf(method.name().toUpperCase(java.util.Locale.ROOT))));
+		flakyHits.set(0);
+		PingApi lowerClient = new HttpClientFactory(properties(), null, List.of(), List.of(upperCaseFactory))
+			.create(PingApi.class);
+		assertThat(lowerClient.lowerCaseGet()).isEqualTo("recovered:2");
+	}
+
+	@Test
+	void customRequestFactoryStillRetriesIdempotentAndOptInNonIdempotent() {
+		HttpClientCustomizer replace = (builder, name, url) ->
+			builder.requestFactory(new SimpleClientHttpRequestFactory());
+		PingApi api = new HttpClientFactory(properties(), null, List.of(customHeaderInterceptor()), List.of(replace))
+			.create(PingApi.class);
+		assertThat(api.flaky()).isEqualTo("recovered:2");
+		assertThat(flakyHits.get()).isEqualTo(2);
+
+		HttpClientProperties nonIdempotent = properties();
+		nonIdempotent.getRetry().setNonIdempotent(true);
+		PingApi optIn = new HttpClientFactory(nonIdempotent, null, List.of(), List.of(replace))
+			.create(PingApi.class);
+		assertThatThrownBy(() -> optIn.dynamic(HttpMethod.POST)).isInstanceOf(HttpServerErrorException.class);
+		assertThat(hits.get("flaky-post").get()).isEqualTo(3);
+	}
+
+	@Test
+	void retryAfterHeaderIsRespectedOn429() {
+		HttpClientProperties props = properties();
+		props.getRetry().setWaitDuration(Duration.ofMillis(10));
+		PingApi api = new HttpClientFactory(props).create(PingApi.class);
+		long start = System.nanoTime();
+		assertThat(api.retryAfter()).isEqualTo("after-wait:2");
+		long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+		assertThat(elapsedMs).isGreaterThanOrEqualTo(800L);
+	}
+
+	@Test
+	void bulkheadPermitIsReleasedDuringRetryBackoffSleep() throws Exception {
+		HttpClientProperties props = properties();
+		props.getBulkhead().setMaxConcurrentCalls(1);
+		props.getBulkhead().setMaxWaitDuration(Duration.ZERO);
+		props.getRetry().setWaitDuration(Duration.ofMillis(300));
+		props.afterPropertiesSet();
+		PingApi api = new HttpClientFactory(props).create(PingApi.class);
+
+		try (var pool = Executors.newSingleThreadExecutor()) {
+			var retrying = pool.submit(api::flaky);
+			// 等待首次 500 返回后进入退避等待期，此时并发槽应已释放
+			long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+			while (flakyHits.get() == 0 && System.nanoTime() < deadline) {
+				Thread.sleep(5);
+			}
+			Thread.sleep(30);
+			assertThat(api.ping("during-backoff")).isEqualTo("pong:during-backoff");
+			assertThat(retrying.get(5, TimeUnit.SECONDS)).isEqualTo("recovered:2");
+		}
 	}
 
 	@Test

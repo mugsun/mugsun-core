@@ -102,7 +102,8 @@ public class ReadOnlyReplicaAspect {
 								 ReadReplicaProperties properties,
 								 ObjectProvider<TenantDataSourceResolver> tenantResolverProvider,
 								 ObjectProvider<ReadReplicaHealthTracker> healthTrackerProvider) {
-		this(dataSourceProvider == null ? null : dataSourceProvider.getIfAvailable(),
+		this(properties != null && properties.isEnabled() && dataSourceProvider != null
+				? dataSourceProvider.getIfAvailable() : null,
 			properties,
 			tenantResolverProvider == null ? null : tenantResolverProvider.getIfAvailable(),
 			healthTrackerProvider == null ? null : healthTrackerProvider.getIfAvailable());

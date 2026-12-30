@@ -9,4 +9,9 @@ import com.mugsun.core.mq.message.MqMessage;
 public interface MqConsumer {
 
 	void onMessage(MqMessage message);
+
+	/** 供本地严格投递区分标签过滤与实际消费。 */
+	default boolean matches(MqMessage message) {
+		return true;
+	}
 }

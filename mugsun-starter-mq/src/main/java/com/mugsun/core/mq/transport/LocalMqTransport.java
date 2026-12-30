@@ -20,15 +20,40 @@ public class LocalMqTransport implements MqTransport {
 
 	@Override
 	public String send(MqMessage message) {
+		return dispatch(message, false);
+	}
+
+	@Override
+	public String sendChecked(MqMessage message) {
+		return dispatch(message, true);
+	}
+
+	private String dispatch(MqMessage message, boolean checked) {
+		boolean delivered = false;
+		RuntimeException failure = null;
 		List<MqConsumer> consumers = subscribers.get(message.topic());
 		if (consumers != null) {
 			for (MqConsumer consumer : consumers) {
 				try {
+					if (checked && !consumer.matches(message)) {
+						continue;
+					}
 					consumer.onMessage(message);
+					delivered = true;
 				} catch (RuntimeException e) {
-					log.error("本地 MQ 消费者处理消息失败：topic={} id={}", message.topic(), message.id(), e);
+					log.error("本地 MQ 消费者处理消息失败：topic={} id={} errorType={}",
+						message.topic(), message.id(), e.getClass().getName(), e);
+					if (checked && failure == null) {
+						failure = e;
+					}
 				}
 			}
+		}
+		if (failure != null) {
+			throw failure;
+		}
+		if (checked && !delivered) {
+			throw new IllegalStateException("本地 MQ 没有匹配的订阅者：topic=" + message.topic());
 		}
 		return message.id();
 	}

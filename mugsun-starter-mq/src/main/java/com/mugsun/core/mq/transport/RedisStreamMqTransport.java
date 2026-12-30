@@ -26,7 +26,7 @@ import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
 
 /**
  * 基于 Redis Stream 消费组的分布式消息传输实现：
@@ -83,7 +83,7 @@ public class RedisStreamMqTransport implements MqTransport, SmartLifecycle, Auto
 	private final Options options;
 	private final Map<SubscriptionKey, List<MqConsumer>> subscriptions = new ConcurrentHashMap<>();
 	private final Map<SubscriptionKey, Thread> workers = new ConcurrentHashMap<>();
-	private final AtomicBoolean running = new AtomicBoolean(false);
+	private volatile boolean running;
 
 	public RedisStreamMqTransport(StringRedisTemplate redis, long maxLen) {
 		this(redis, Options.defaults(maxLen));
@@ -117,12 +117,11 @@ public class RedisStreamMqTransport implements MqTransport, SmartLifecycle, Auto
 	private final Map<String, Long> lastTrimAttemptNanos = new ConcurrentHashMap<>();
 
 	/**
-	 * 安全裁剪：仅删除「所有消费组都已确认」的记录前缀，绝不按固定长度裁剪未确认消息。
-	 * 阈值取各消费组（最早未确认 ID；无未确认则取最后投递 ID）的最小值，经 {@code XTRIM MINID} 裁剪小于阈值的记录；
-	 * 没有任何消费组时跳过裁剪。裁剪异常仅记日志，绝不影响发送主流程。
-	 * {@code maxLen} 仅作为触发裁剪检查的阈值：积压期间允许流长度超过该值，未确认消息由超时接管与死信流程收口。
+	 * 安全裁剪：优先按各消费组最小未确认/已投递位点执行 {@code XTRIM MINID}，绝不误删正常积压的未确认消息；
+	 * 同时设置近似硬顶 {@code MAXLEN ~}（{@code max(maxLen * 10, 1000)}）兜底，防止已下线或僵尸消费组长期停滞锁死
+	 * {@code MINID} 导致 Redis 内存 OOM。裁剪异常仅记日志，绝不影响发送主流程。
 	 */
-	private void trimAckedOnly(String topic) {
+	void trimAckedOnly(String topic) {
 		try {
 			Long size = redis.opsForStream().size(topic);
 			if (size == null || size <= options.maxLen()) {
@@ -134,33 +133,46 @@ public class RedisStreamMqTransport implements MqTransport, SmartLifecycle, Auto
 				return;
 			}
 			lastTrimAttemptNanos.put(topic, now);
+			long hardCap = hardTrimCap(options.maxLen());
 			var groups = redis.opsForStream().groups(topic);
-			if (groups == null || groups.isEmpty()) {
-				return;
-			}
-			RecordId threshold = null;
-			for (var group : groups) {
-				RecordId candidate;
-				var summary = redis.opsForStream().pending(topic, group.groupName());
-				if (summary != null && summary.getTotalPendingMessages() > 0) {
-					candidate = summary.minRecordId();
-				} else if (group.lastDeliveredId() != null) {
-					candidate = RecordId.of(group.lastDeliveredId());
-				} else {
-					candidate = null;
+			if (groups != null && !groups.isEmpty()) {
+				RecordId threshold = null;
+				for (var group : groups) {
+					RecordId candidate;
+					var summary = redis.opsForStream().pending(topic, group.groupName());
+					if (summary != null && summary.getTotalPendingMessages() > 0) {
+						candidate = summary.minRecordId();
+					} else if (group.lastDeliveredId() != null) {
+						candidate = RecordId.of(group.lastDeliveredId());
+					} else {
+						candidate = null;
+					}
+					if (candidate != null && (threshold == null || compareRecordId(candidate, threshold) < 0)) {
+						threshold = candidate;
+					}
 				}
-				if (candidate != null && (threshold == null || compareRecordId(candidate, threshold) < 0)) {
-					threshold = candidate;
+				if (threshold != null) {
+					redis.opsForStream().trim(topic,
+						org.springframework.data.redis.connection.RedisStreamCommands.XTrimOptions.of(
+							org.springframework.data.redis.connection.RedisStreamCommands.TrimOptions.minId(threshold)));
 				}
 			}
-			if (threshold != null) {
-				redis.opsForStream().trim(topic,
-					org.springframework.data.redis.connection.RedisStreamCommands.XTrimOptions.of(
-						org.springframework.data.redis.connection.RedisStreamCommands.TrimOptions.minId(threshold)));
+			if (size > hardCap) {
+				Long afterMinId = redis.opsForStream().size(topic);
+				if (afterMinId == null || afterMinId > hardCap) {
+					log.warn("Redis Stream 超过安全硬顶（疑似存在僵尸或严重滞后消费组），启用近似 MAXLEN 兜底裁剪：topic={} size={} hardCap={}",
+						topic, afterMinId == null ? size : afterMinId, hardCap);
+					redis.opsForStream().trim(topic, hardCap, true);
+				}
 			}
 		} catch (RuntimeException e) {
 			log.warn("Redis Stream 安全裁剪失败（不影响发送）：topic={} err={}", topic, e.getMessage());
 		}
+	}
+
+	static long hardTrimCap(long maxLen) {
+		long scaled = maxLen > Long.MAX_VALUE / 10L ? Long.MAX_VALUE : maxLen * 10L;
+		return Math.max(scaled, 1000L);
 	}
 
 	private static int compareRecordId(RecordId a, RecordId b) {
@@ -182,10 +194,14 @@ public class RedisStreamMqTransport implements MqTransport, SmartLifecycle, Auto
 		String effectiveGroup = (group == null || group.isBlank()) ? options.defaultGroup() : group.trim();
 		SubscriptionKey key = new SubscriptionKey(topic, effectiveGroup);
 		subscriptions.computeIfAbsent(key, ignored -> new CopyOnWriteArrayList<>()).add(consumer);
-		ensureGroupExists(topic, effectiveGroup);
-		if (running.get()) {
-			startWorkerIfAbsent(key);
+		// 保留 start 前即可手动认领的语义；暂时断连时由后台线程接手建组。
+		try {
+			ensureGroupExists(topic, effectiveGroup);
+		} catch (RuntimeException e) {
+			log.warn("Redis Stream 订阅建组失败，消费线程将重试：topic={} group={} err={}",
+				topic, effectiveGroup, e.getMessage());
 		}
+		startWorkerIfAbsent(key);
 	}
 
 	/** 立即尝试认领一次超时未确认消息（主要供运维触发与集成测试验证） */
@@ -196,35 +212,51 @@ public class RedisStreamMqTransport implements MqTransport, SmartLifecycle, Auto
 		if (consumers == null || consumers.isEmpty()) {
 			return 0;
 		}
-		return reclaimPending(key, consumers);
+		// 运维手动认领不属于后台轮询线程，允许在 start 前独立执行。
+		return reclaimPending(key, consumers, () -> true);
 	}
 
 	@Override
-	public void start() {
-		if (running.compareAndSet(false, true)) {
-			subscriptions.keySet().forEach(this::startWorkerIfAbsent);
-		}
+	public synchronized void start() {
+		running = true;
+		subscriptions.keySet().forEach(this::startWorkerIfAbsent);
 	}
 
 	@Override
 	public void stop() {
-		if (running.compareAndSet(true, false)) {
-			workers.values().forEach(Thread::interrupt);
-			for (Thread thread : workers.values()) {
-				try {
-					thread.join(Math.min(options.pollBlockMs() + 1000L, 3000L));
-				} catch (InterruptedException e) {
-					Thread.currentThread().interrupt();
-					break;
-				}
-			}
+		List<Thread> stopping;
+		synchronized (this) {
+			running = false;
+			stopping = List.copyOf(workers.values());
 			workers.clear();
+			stopping.forEach(Thread::interrupt);
+		}
+		// 退出清理也需要生命周期锁，不能持锁等待。
+		for (Thread thread : stopping) {
+			if (thread == Thread.currentThread()) {
+				continue;
+			}
+			try {
+				thread.join(Math.min(options.pollBlockMs() + 1000L, 3000L));
+			} catch (InterruptedException e) {
+				Thread.currentThread().interrupt();
+				break;
+			}
 		}
 	}
 
+	/** Spring 按此状态决定是否调用 stop，中断或补建期间仍需接收停机通知。 */
 	@Override
 	public boolean isRunning() {
-		return running.get();
+		return running;
+	}
+
+	/** 运行中且每个订阅都有存活、未中断的工作线程。不代表 Redis 连通。 */
+	public synchronized boolean areWorkersHealthy() {
+		return running && subscriptions.keySet().stream().allMatch(key -> {
+			Thread worker = workers.get(key);
+			return worker != null && worker.isAlive() && !worker.isInterrupted();
+		});
 	}
 
 	@Override
@@ -238,22 +270,66 @@ public class RedisStreamMqTransport implements MqTransport, SmartLifecycle, Auto
 		stop();
 	}
 
-	private void startWorkerIfAbsent(SubscriptionKey key) {
-		workers.computeIfAbsent(key, k -> {
-			Thread thread = new Thread(() -> pollLoop(k), "mugsun-mq-" + k.group() + "-" + options.consumerName());
-			thread.setDaemon(true);
+	private synchronized void startWorkerIfAbsent(SubscriptionKey key) {
+		if (!running || workers.containsKey(key)) {
+			return;
+		}
+		startWorker(key, false);
+	}
+
+	/** 仅在生命周期锁内调用。连续意外退出时，新线程也先退避，避免反复空转建线程。 */
+	private void startWorker(SubscriptionKey key, boolean restarting) {
+		Thread thread = new Thread(() -> {
+			try {
+				if (!restarting || backoff()) {
+					pollLoop(key);
+				}
+			} finally {
+				workerExited(key);
+			}
+		}, "mugsun-mq-" + key.group() + "-" + options.consumerName());
+		thread.setDaemon(true);
+		workers.put(key, thread);
+		try {
 			thread.start();
-			log.info("Redis Stream 消费线程已启动：topic={} group={} consumer={}", k.topic(), k.group(), options.consumerName());
-			return thread;
-		});
+		} catch (RuntimeException | Error failure) {
+			workers.remove(key, thread);
+			throw failure;
+		}
+		log.info("Redis Stream 消费线程已启动：topic={} group={} consumer={}", key.topic(), key.group(), options.consumerName());
+	}
+
+	private synchronized void workerExited(SubscriptionKey key) {
+		// stop 后可能已重新 start，旧线程不得删掉新线程的登记。
+		if (workers.remove(key, Thread.currentThread()) && running) {
+			log.warn("Redis Stream 消费线程意外退出，重新启动：topic={} group={}", key.topic(), key.group());
+			startWorker(key, true);
+		}
+	}
+
+	private boolean backoff() {
+		return sleepQuietly(Math.min(Math.max(options.retryDelayMs(), 200L), 2000L));
+	}
+
+	private boolean isCurrentWorker(SubscriptionKey key) {
+		return running && workers.get(key) == Thread.currentThread() && !Thread.currentThread().isInterrupted();
 	}
 
 	private void pollLoop(SubscriptionKey key) {
-		ensureGroupExists(key.topic(), key.group());
+		// stop/start 可在阻塞调用期间完成，驱动也可能清除中断标志。始终核对线程登记。
+		BooleanSupplier active = () -> isCurrentWorker(key);
+		boolean needsGroup = true;
 		long lastClaimAt = System.nanoTime();
 		long claimIntervalNs = options.claimIntervalMs() > 0 ? options.claimIntervalMs() * 1_000_000L : Long.MAX_VALUE;
-		while (running.get() && !Thread.currentThread().isInterrupted()) {
+		while (active.getAsBoolean()) {
 			try {
+				if (needsGroup) {
+					ensureGroupExists(key.topic(), key.group());
+					needsGroup = false;
+					if (!active.getAsBoolean()) {
+						break;
+					}
+				}
 				List<MqConsumer> consumers = subscriptions.get(key);
 				if (consumers == null || consumers.isEmpty()) {
 					Thread.sleep(Math.min(options.pollBlockMs(), 200L));
@@ -268,43 +344,47 @@ public class RedisStreamMqTransport implements MqTransport, SmartLifecycle, Auto
 					StreamOffset.create(key.topic(), ReadOffset.lastConsumed()));
 				if (records != null && !records.isEmpty()) {
 					for (MapRecord<String, Object, Object> record : records) {
-						if (!running.get()) {
+						if (!active.getAsBoolean()) {
 							break;
 						}
-						processRecord(key, record, consumers);
+						processRecord(key, record, consumers, active);
 					}
 				}
-				if (options.claimIntervalMs() > 0 && (System.nanoTime() - lastClaimAt) >= claimIntervalNs) {
-					reclaimPending(key, consumers);
+				if (active.getAsBoolean() && options.claimIntervalMs() > 0
+					&& (System.nanoTime() - lastClaimAt) >= claimIntervalNs) {
+					reclaimPending(key, consumers, active);
 					lastClaimAt = System.nanoTime();
 				}
 			} catch (InterruptedException e) {
 				Thread.currentThread().interrupt();
 				break;
 			} catch (RuntimeException e) {
-				if (!running.get() || Thread.currentThread().isInterrupted()) {
+				if (!active.getAsBoolean()) {
 					break;
 				}
-				if (containsMessage(e, "NOGROUP")) {
-					ensureGroupExists(key.topic(), key.group());
-				} else {
-					log.warn("Redis Stream 消费轮询异常，稍后重试：topic={} group={} err={}",
-						key.topic(), key.group(), e.getMessage());
+				// 缺组时下一轮才补建；建组本身失败也必须留在同一退避循环内。
+				needsGroup = needsGroup || containsMessage(e, "NOGROUP");
+				log.warn("Redis Stream 消费轮询异常，稍后重试：topic={} group={} err={}",
+					key.topic(), key.group(), e.getMessage());
+				if (!backoff()) {
+					break;
 				}
-				sleepQuietly(Math.min(Math.max(options.retryDelayMs(), 200L), 2000L));
 			}
 		}
 	}
 
-	private int reclaimPending(SubscriptionKey key, List<MqConsumer> consumers) {
+	private int reclaimPending(SubscriptionKey key, List<MqConsumer> consumers, BooleanSupplier active) {
 		PendingMessages pending = redis.opsForStream()
 			.pending(key.topic(), key.group(), Range.unbounded(), options.pollBatchSize());
-		if (pending == null || pending.isEmpty()) {
+		if (!active.getAsBoolean() || pending == null || pending.isEmpty()) {
 			return 0;
 		}
 		int reclaimed = 0;
 		Duration minIdle = Duration.ofMillis(options.claimIdleMs());
 		for (PendingMessage pm : pending) {
+			if (!active.getAsBoolean()) {
+				break;
+			}
 			if (pm.getElapsedTimeSinceLastDelivery().toMillis() < options.claimIdleMs()) {
 				continue;
 			}
@@ -312,7 +392,10 @@ public class RedisStreamMqTransport implements MqTransport, SmartLifecycle, Auto
 				key.topic(), key.group(), options.consumerName(), minIdle, pm.getId());
 			if (claimed != null) {
 				for (MapRecord<String, Object, Object> record : claimed) {
-					processRecord(key, record, consumers);
+					if (!active.getAsBoolean()) {
+						return reclaimed;
+					}
+					processRecord(key, record, consumers, active);
 					reclaimed++;
 				}
 			}
@@ -320,40 +403,49 @@ public class RedisStreamMqTransport implements MqTransport, SmartLifecycle, Auto
 		return reclaimed;
 	}
 
-	private void processRecord(SubscriptionKey key, MapRecord<String, Object, Object> record, List<MqConsumer> consumers) {
+	private void processRecord(SubscriptionKey key, MapRecord<String, Object, Object> record,
+							   List<MqConsumer> consumers, BooleanSupplier active) {
 		MqMessage message = fromRecord(key, record);
 		int attempts = 0;
-		RuntimeException lastFailure = null;
 		// 同一条消息挂多个监听器时逐个记完成：某个失败重试整段时，已成功的别再跑一遍（副作用会重复）
 		java.util.Set<Integer> doneConsumers = new java.util.HashSet<>();
-		while (attempts <= options.maxRetries()) {
+		while (active.getAsBoolean()) {
 			attempts++;
 			try {
 				for (int i = 0; i < consumers.size(); i++) {
 					if (doneConsumers.contains(i)) {
 						continue;
 					}
+					if (!active.getAsBoolean()) {
+						return;
+					}
 					consumers.get(i).onMessage(message);
 					doneConsumers.add(i);
 				}
-				redis.opsForStream().acknowledge(key.topic(), key.group(), record.getId());
+				if (active.getAsBoolean()) {
+					redis.opsForStream().acknowledge(key.topic(), key.group(), record.getId());
+				}
 				return;
 			} catch (RuntimeException ex) {
-				lastFailure = ex;
-				if (attempts <= options.maxRetries()) {
-					long delay = options.retryDelayMs() * attempts;
-					log.warn("MQ 消费失败准备重试（第 {}/{} 次）：topic={} group={} recordId={} err={}",
-						attempts, options.maxRetries(), key.topic(), key.group(), record.getId().getValue(), ex.getMessage());
-					if (delay > 0 && !sleepQuietly(delay)) {
-						return;
-					}
+				if (!active.getAsBoolean()) {
+					return;
+				}
+				if (attempts > options.maxRetries()) {
+					sendToDlqAndAck(key, record, ex, active);
+					return;
+				}
+				long delay = options.retryDelayMs() * attempts;
+				log.warn("MQ 消费失败准备重试（第 {}/{} 次）：topic={} group={} recordId={} err={}",
+					attempts, options.maxRetries(), key.topic(), key.group(), record.getId().getValue(), ex.getMessage());
+				if (delay > 0 && !sleepQuietly(delay)) {
+					return;
 				}
 			}
 		}
-		sendToDlqAndAck(key, record, lastFailure);
 	}
 
-	private void sendToDlqAndAck(SubscriptionKey key, MapRecord<String, Object, Object> record, RuntimeException failure) {
+	private void sendToDlqAndAck(SubscriptionKey key, MapRecord<String, Object, Object> record,
+								 RuntimeException failure, BooleanSupplier active) {
 		String dlqKey = dlqTopic(key.topic());
 		Map<String, String> dlqFields = new LinkedHashMap<>();
 		record.getValue().forEach((k, v) -> dlqFields.put(String.valueOf(k), v == null ? "" : String.valueOf(v)));
@@ -361,12 +453,18 @@ public class RedisStreamMqTransport implements MqTransport, SmartLifecycle, Auto
 		dlqFields.put("dlq:group", key.group());
 		dlqFields.put("dlq:consumer", options.consumerName());
 		dlqFields.put("dlq:failedAt", String.valueOf(System.currentTimeMillis()));
-		dlqFields.put("dlq:errorType", failure == null ? "Unknown" : failure.getClass().getName());
-		dlqFields.put("dlq:error", failure == null || failure.getMessage() == null ? "" : failure.getMessage());
+		dlqFields.put("dlq:errorType", failure.getClass().getName());
+		dlqFields.put("dlq:error", Objects.toString(failure.getMessage(), ""));
 
+		if (!active.getAsBoolean()) {
+			return;
+		}
 		redis.opsForStream().add(StreamRecords.string(dlqFields).withStreamKey(dlqKey));
-		if (options.maxLen() > 0) {
+		if (options.maxLen() > 0 && active.getAsBoolean()) {
 			redis.opsForStream().trim(dlqKey, options.maxLen(), true);
+		}
+		if (!active.getAsBoolean()) {
+			return;
 		}
 		redis.opsForStream().acknowledge(key.topic(), key.group(), record.getId());
 		log.error("MQ 消息重试耗尽已转入死信流：topic={} dlq={} group={} recordId={}",

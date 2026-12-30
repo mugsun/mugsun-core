@@ -6,7 +6,11 @@
 
 ## [Unreleased]
 
-（准备中的 `1.1.0` 版本：Spring Boot 4.1.4 基线与共享读写分离 Starter。）
+## [1.1.0] - 2026-12-30
+
+基于 JDK 21、Spring Boot 4.1.4 与 Jackson 3 的小版本更新，新增共享读写分离
+Starter `mugsun-starter-datasource`（共 19 个模块），并修复 Outbox 自动装配
+顺序、OTLP W3C 链路桥接与 JetCache 环境变量口令兜底。
 
 ### 新增
 

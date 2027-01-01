@@ -6,8 +6,27 @@
 
 ## [Unreleased]
 
+## [1.2.0] - 2027-01-01
+
+基于 JDK 21、Spring Boot 4.1.4 与 Jackson 3 的生产可靠性增强版本，新增有界本地缓存
+`BoundedLocalCache`、事务提交后回调 `TransactionHooks`、`LockTemplate`
+外层事务延迟解锁与 MyBatis-Flex `FlexTransactionSupport`，同时保持 `OutboxStore`
+`v1.1.0` 二进制 SPI 兼容。
+
+### 新增
+
+- `mugsun-starter-cache`：新增 `BoundedLocalCache`（有界容量 + 单飞防击穿）与
+  `RedisScanSupport.scan` 流式扫描接口
+- `mugsun-starter-lock`：`LockTemplate` 新增 `releaseAfterTransaction` 与
+  `SpringTransactionLockBridge`，`@DistributedLock` 在外层 `@Transactional`
+  下自动延后至事务完成后解锁并拦截异步返回类型；`LockWatchdog` 改为有界虚拟线程池
+- `mugsun-starter-tx`：新增 `TransactionHooks` / `SpringTransactionHookBridge`、
+  `OutboxStore` 默认 CAS 契约 `tryMark*`、`FlexTransactionSupport`（兼容
+  `FlexTransactionManager` + `FlexDataSource` 并修复 Savepoint 回滚代理吞错）
+
 ### 变更
 
+- 全仓 19 个模块版本升至 `1.2.0`
 - `mugsun-starter-mq`：非安全字符或超长标签派生消费组改用定长 SHA-256 哈希后缀
   （`tag-[prefix]~<16hex>`），安全字符组名（`[A-Za-z0-9_-]`，≤48 字符）保持不变；
   纯空白标签独立分组，仅空字符串匹配全部消息
@@ -21,6 +40,12 @@
   新增 `areWorkersHealthy()` 检查消费线程存活
 
 ### 修复
+
+- `mugsun-starter-tx`：修复 Outbox 租约回收误杀未尝试行、单条脏数据阻塞批次、
+  `pollOnce` 未启 `REQUIRES_NEW` 事务跳过 `SKIP LOCKED`、PG/Oracle/DM 重复事件
+  污染事务（`25P02`）及 Linux 纳秒时间写入 `TIMESTAMP(6)` 四舍五入进位问题
+- `mugsun-starter-trace`：修复同步 `Mono` 场景 OTel Scope 泄漏，绑定
+  `TraceServletFilter` `ORDER = -200` 并在 `ASYNC`/`ERROR` 派发生成子 `spanId`
 
 - `mugsun-starter-mq`：Redis Stream 建组与 `NOGROUP` 补组失败退避重试，
   消费线程异常退出自动重建，停机重启围栏防旧线程误认领/确认，

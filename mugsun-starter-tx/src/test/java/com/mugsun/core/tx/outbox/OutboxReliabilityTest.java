@@ -194,6 +194,18 @@ class OutboxReliabilityTest {
 	}
 
 	@Test
+	void nanosecondInstantTruncatesToMicrosSoImmediateReclaimNeverMisses() {
+		// Linux JDK 21 Instant.now() 可产生 9 位纳秒（>=500ns），写入 TIMESTAMP(6) 不能进位导致立即认领落空
+		Instant nanoNow = Instant.parse("2026-01-01T00:00:01.123456999Z");
+		insert("nano-1");
+		assertThat(store.claimBatch("w1", 1, nanoNow, "tok-a")).extracting(OutboxEvent::id).containsExactly("nano-1");
+		assertThat(store.releaseClaim("nano-1", "w1", "tok-a", nanoNow)).isTrue();
+		assertThat(store.claimBatch("w2", 1, nanoNow, "tok-b")).extracting(OutboxEvent::id).containsExactly("nano-1");
+		assertThat(store.tryMarkRetry("nano-1", "w2", "tok-b", 1, nanoNow, "retry")).isTrue();
+		assertThat(store.claimBatch("w3", 1, nanoNow, "tok-c")).extracting(OutboxEvent::id).containsExactly("nano-1");
+	}
+
+	@Test
 	void poisonRowsAreQuarantinedIndividuallyWhileHealthyRowsProceed() {
 		for (String name : List.of("next_retry_at", "created_at", "topic")) {
 			jdbc.execute("ALTER TABLE sys_tx_outbox ALTER COLUMN " + name + " DROP NOT NULL");

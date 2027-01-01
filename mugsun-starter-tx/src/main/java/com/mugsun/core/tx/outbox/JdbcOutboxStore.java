@@ -17,6 +17,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -151,6 +152,11 @@ public class JdbcOutboxStore implements OutboxStore {
 		return Objects.requireNonNull(jdbc.queryForObject(schema().dialect().clockQuery(), Timestamp.class)).toInstant();
 	}
 
+	/** 对齐 TIMESTAMP(6) 微秒列精度，避免 Linux 纳秒时间写入 H2/PG/MySQL 四舍五入进位导致即刻认领错过。 */
+	private static Timestamp toTimestamp(Instant instant) {
+		return Timestamp.from(instant.truncatedTo(ChronoUnit.MICROS));
+	}
+
 	@Override
 	public void insert(OutboxEvent event) {
 		OutboxSchema schema = schema();
@@ -161,12 +167,12 @@ public class JdbcOutboxStore implements OutboxStore {
 			event.aggregateId(), event.tenantId(), event.payload(), encodeHeaders(event.headers()),
 			event.status().name(), event.retryCount(), truncate(event.lastError())));
 		if (!fresh || !event.immediate()) {
-			args.add(Timestamp.from(event.nextRetryAt()));
+			args.add(toTimestamp(event.nextRetryAt()));
 		}
 		if (!fresh) {
-			args.add(Timestamp.from(event.createdAt()));
+			args.add(toTimestamp(event.createdAt()));
 			if (schema.updatedAt()) {
-				args.add(Timestamp.from(event.createdAt()));
+				args.add(toTimestamp(event.createdAt()));
 			}
 		}
 		jdbc.update("INSERT INTO " + table + " (id, topic, tag, aggregate_type, aggregate_id, tenant_id, payload, headers,"
@@ -202,7 +208,7 @@ public class JdbcOutboxStore implements OutboxStore {
 
 	private List<OutboxEvent> claimInTransaction(OutboxClaim claim, int limit, Instant now) {
 		int size = Math.clamp(limit, 1, OutboxProperties.MAX_BATCH_SIZE);
-		Timestamp timestamp = Timestamp.from(now);
+		Timestamp timestamp = toTimestamp(now);
 		List<Candidate> candidates = candidates(size, timestamp);
 		List<OutboxEvent> result = new ArrayList<>(candidates.size());
 		for (Candidate candidate : candidates) {
@@ -328,7 +334,7 @@ public class JdbcOutboxStore implements OutboxStore {
 	}
 
 	private boolean sent(String id, OutboxClaim claim, Instant sentAt) {
-		return finish(id, claim, "status = 'SENT', sent_at = ?, last_error = ?", Timestamp.from(sentAt), "");
+		return finish(id, claim, "status = 'SENT', sent_at = ?, last_error = ?", toTimestamp(sentAt), "");
 	}
 
 	@Override
@@ -344,7 +350,7 @@ public class JdbcOutboxStore implements OutboxStore {
 
 	private boolean retry(String id, OutboxClaim claim, int count, Instant nextRetryAt, String error) {
 		return finish(id, claim, "status = 'PENDING', retry_count = ?, next_retry_at = ?, last_error = ?",
-			count, Timestamp.from(nextRetryAt), truncate(error));
+			count, toTimestamp(nextRetryAt), truncate(error));
 	}
 
 	@Override
@@ -364,7 +370,7 @@ public class JdbcOutboxStore implements OutboxStore {
 	@Override
 	public boolean releaseClaim(String eventId, String workerId, String claimToken, Instant now) {
 		return finish(eventId, OutboxClaim.create(schema(), workerId, claimToken),
-			"status = 'PENDING', next_retry_at = ?", Timestamp.from(now));
+			"status = 'PENDING', next_retry_at = ?", toTimestamp(now));
 	}
 
 	private boolean finish(String id, OutboxClaim claim, String assignments, Object... values) {
@@ -396,7 +402,7 @@ public class JdbcOutboxStore implements OutboxStore {
 		String where = " WHERE id = ? AND status = 'PROCESSING'" + claim.predicate(args, false);
 		if (cutoff != null) {
 			where += " AND locked_at > ?";
-			args.add(Timestamp.from(cutoff));
+			args.add(toTimestamp(cutoff));
 		}
 		return Integer.valueOf(1).equals(jdbc.queryForObject("SELECT COUNT(*) FROM " + table + where,
 			Integer.class, args.toArray()));
@@ -420,7 +426,7 @@ public class JdbcOutboxStore implements OutboxStore {
 		if (!schema().leaseRecoveries()) {
 			// 旧表没有独立回收预算，保留投递次数并允许再次投递。
 			return jdbc.update(update + "status = 'PENDING', next_retry_at = ?" + clear + where,
-				Timestamp.from(now), Timestamp.from(staleBefore));
+				toTimestamp(now), toTimestamp(staleBefore));
 		}
 		int limit = Math.max(1, maxLeaseRecoveries);
 		// 计数赋值放在 CASE 后面，MySQL 从左到右计算 SET 表达式。
@@ -428,7 +434,7 @@ public class JdbcOutboxStore implements OutboxStore {
 			+ "status = CASE WHEN lease_recovery_count >= ? THEN 'DEAD' ELSE 'PENDING' END,"
 			+ " last_error = CASE WHEN lease_recovery_count >= ? THEN ? ELSE last_error END,"
 			+ " next_retry_at = ?, lease_recovery_count = lease_recovery_count + 1" + clear + where,
-			limit - 1, limit - 1, "lease recoveries exhausted", Timestamp.from(now), Timestamp.from(staleBefore));
+			limit - 1, limit - 1, "lease recoveries exhausted", toTimestamp(now), toTimestamp(staleBefore));
 	}
 
 	static OutboxEvent mapRow(ResultSet rs) throws SQLException {

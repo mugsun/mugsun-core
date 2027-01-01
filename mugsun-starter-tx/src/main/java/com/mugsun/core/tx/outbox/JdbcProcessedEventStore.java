@@ -11,6 +11,7 @@ import java.sql.SQLFeatureNotSupportedException;
 import java.sql.Savepoint;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.Objects;
 import java.util.regex.Pattern;
 
@@ -70,7 +71,7 @@ public class JdbcProcessedEventStore implements ProcessedEventStore {
 			try (var statement = connection.prepareStatement(current.sql())) {
 				statement.setString(1, consumerGroup);
 				statement.setString(2, eventId);
-				statement.setTimestamp(3, Timestamp.from(processedAt));
+				statement.setTimestamp(3, Timestamp.from(processedAt.truncatedTo(ChronoUnit.MICROS)));
 				inserted = statement.executeUpdate() == 1;
 				return inserted;
 			} catch (SQLException | RuntimeException ex) {

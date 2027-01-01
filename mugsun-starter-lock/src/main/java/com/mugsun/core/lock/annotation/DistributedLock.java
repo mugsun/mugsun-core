@@ -21,7 +21,7 @@ import java.util.concurrent.TimeUnit;
  * public void clean() { ... }
  * }</pre>
  *
- * <p>锁包在事务外面：先拿锁再开事务，事务提交以后才放锁，下一个拿到锁的一定能看到上一个提交的数据。
+ * <p>仅支持同步方法。同一方法先拿锁再开事务，退出方法时如果仍有外层事务，默认延后到该事务完成才放锁。
  *
  * <p>靠 Spring 的代理生效，所以要加在 Spring 管理的对象的 public 方法上，而且要从别的对象调进来；
  * 同一个类里自己调自己不经过代理，不会加锁。那种场合用
@@ -46,10 +46,18 @@ public @interface DistributedLock {
 	long waitTime() default 0;
 
 	/**
-	 * 租期，单位见 {@link #timeUnit()}。默认 -1：一直占到方法结束，执行期间自动续期，进程崩溃后锁在 30 秒内自己放开。
+	 * 租期，单位见 {@link #timeUnit()}。默认 -1：一直自动续期到释放为止，进程崩溃后锁在默认租期内自己放开。
 	 * 写成正数就是固定租期：到时间一定放开，不管方法有没有执行完。
 	 */
 	long leaseTime() default -1;
+
+	/**
+	 * 方法退出或抛出异常时，延后到当前 Spring 事务提交或回滚完成后释放。
+	 * 无事务同步或注册失败时立即释放。固定租期需覆盖整个事务。
+	 *
+	 * @return 默认启用，设为 {@code false} 时随方法退出释放
+	 */
+	boolean releaseAfterTransaction() default true;
 
 	/** {@link #waitTime()} 和 {@link #leaseTime()} 的单位，默认秒 */
 	TimeUnit timeUnit() default TimeUnit.SECONDS;

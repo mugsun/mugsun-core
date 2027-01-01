@@ -72,6 +72,28 @@ class RedisLockClientTest {
 	}
 
 	@Test
+	void fencingSurvivesUnlockAndClientReplacement() {
+		String key = newKey() + ":{job}";
+		var first = new LockTemplate(client);
+		var next = new LockTemplate(new RedisLockClient(redis));
+		try {
+			long previous;
+			try (var held = first.tryLockWithFencing(key).orElseThrow()) {
+				previous = held.fencingToken();
+				assertThat(previous).isPositive();
+				assertThat(next.tryLockWithFencing(key)).isEmpty();
+			}
+			try (var held = next.tryLockWithFencing(key).orElseThrow()) {
+				assertThat(held.fencingToken()).isEqualTo(previous + 1);
+			}
+			assertThat(redis.getExpire(RedisLockClient.fencingKey("lock:" + key))).isEqualTo(-1L);
+		} finally {
+			first.destroy();
+			next.destroy();
+		}
+	}
+
+	@Test
 	@DisplayName("释放：只有持有者放得掉，放掉以后别人能抢到")
 	void release() {
 		String key = newKey();

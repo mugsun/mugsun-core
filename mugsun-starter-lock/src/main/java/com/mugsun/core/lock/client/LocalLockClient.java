@@ -2,6 +2,7 @@ package com.mugsun.core.lock.client;
 
 import java.time.Duration;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.LongSupplier;
 
 /**
@@ -26,6 +27,9 @@ public class LocalLockClient implements LockClient {
 	private static final long PURGE_INTERVAL_NANOS = Duration.ofSeconds(1).toNanos();
 
 	private final ConcurrentHashMap<String, Holder> locks = new ConcurrentHashMap<>();
+
+	// 与锁的生命周期独立。只为显式请求令牌的键保留进程内序号。
+	private final ConcurrentHashMap<String, AtomicLong> fencingTokens = new ConcurrentHashMap<>();
 
 	private final LongSupplier nanoClock;
 
@@ -88,6 +92,11 @@ public class LocalLockClient implements LockClient {
 			return current;
 		});
 		return renewed[0];
+	}
+
+	@Override
+	public long nextFencingToken(String key) {
+		return fencingTokens.computeIfAbsent(key, ignored -> new AtomicLong()).updateAndGet(Math::incrementExact);
 	}
 
 	/** 测试用：表里现在有多少条记录（包括到期还没清的） */

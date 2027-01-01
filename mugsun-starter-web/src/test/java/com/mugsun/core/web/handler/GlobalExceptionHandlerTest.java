@@ -175,4 +175,40 @@ class GlobalExceptionHandlerTest {
 
 		assertThat(resp.getStatusCode()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
 	}
+
+	@Test
+	@DisplayName("解析监听器列表失败也不影响 500 兜底响应")
+	void listenerResolutionFailureDoesNotBreakResponse() {
+		ObjectProvider<ErrorLogListener> failingProvider = new ObjectProvider<>() {
+			@Override
+			public ErrorLogListener getObject(Object... args) {
+				throw new IllegalStateException("lazy listener unavailable");
+			}
+
+			@Override
+			public ErrorLogListener getObject() {
+				throw new IllegalStateException("lazy listener unavailable");
+			}
+
+			@Override
+			public ErrorLogListener getIfAvailable() {
+				return null;
+			}
+
+			@Override
+			public ErrorLogListener getIfUnique() {
+				return null;
+			}
+
+			@Override
+			public Stream<ErrorLogListener> orderedStream() {
+				throw new IllegalStateException("lazy listener unavailable");
+			}
+		};
+
+		ResponseEntity<R<Void>> resp = new GlobalExceptionHandler(failingProvider)
+			.handleException(new RuntimeException("boom"), mock(HttpServletRequest.class));
+
+		assertThat(resp.getStatusCode()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
+	}
 }

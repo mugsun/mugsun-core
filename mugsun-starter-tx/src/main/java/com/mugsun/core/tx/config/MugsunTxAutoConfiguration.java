@@ -5,6 +5,7 @@ import com.mugsun.core.tx.coordinator.LocalTxCoordinator;
 import com.mugsun.core.tx.coordinator.SeataTxCoordinator;
 import com.mugsun.core.tx.coordinator.SpringTransactionBridge;
 import com.mugsun.core.tx.coordinator.TxCoordinator;
+import com.mugsun.core.tx.hook.TransactionHooks;
 import com.mugsun.core.tx.template.TxTemplate;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -53,6 +54,17 @@ public class MugsunTxAutoConfiguration {
 		SpringTransactionBridge bridge = ClassUtils.isPresent(SPRING_TX_MANAGER, classLoader)
 			? SpringTransactionBridge.tryResolve(beanFactory) : null;
 		return new LocalTxCoordinator(bridge);
+	}
+
+	/**
+	 * 提供可注入的事务回调入口。
+	 *
+	 * @return 事务回调组件
+	 */
+	@Bean
+	@ConditionalOnMissingBean
+	public TransactionHooks transactionHooks() {
+		return new TransactionHooks();
 	}
 
 	@Bean

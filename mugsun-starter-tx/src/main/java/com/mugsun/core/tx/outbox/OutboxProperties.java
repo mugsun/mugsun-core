@@ -8,6 +8,9 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 @ConfigurationProperties(prefix = "mugsun.tx.outbox")
 public class OutboxProperties {
 
+	static final int MAX_BATCH_SIZE = 1000;
+	static final int DEFAULT_MAX_LEASE_RECOVERIES = 5;
+
 	/** 是否启用本地消息表与中继器，默认关闭 */
 	private boolean enabled = false;
 
@@ -20,11 +23,14 @@ public class OutboxProperties {
 	/** 消费端幂等去重表名 */
 	private String processedTableName = "sys_tx_processed_event";
 
-	/** 单轮最多认领事件数 */
+	/** 单轮最多处理的事件数，每次发布前单独认领一条。 */
 	private int batchSize = 32;
 
 	/** 最大投递重试次数（不含首次） */
 	private int maxRetries = 5;
+
+	/** 进程崩溃后同一事件允许的租约回收次数，达到上限即转死信。 */
+	private int maxLeaseRecoveries = DEFAULT_MAX_LEASE_RECOVERIES;
 
 	/** 退避重试基数毫秒数 */
 	private long baseBackoffMs = 1000L;
@@ -72,7 +78,15 @@ public class OutboxProperties {
 	}
 
 	public void setBatchSize(int batchSize) {
-		this.batchSize = Math.max(1, batchSize);
+		this.batchSize = Math.clamp(batchSize, 1, MAX_BATCH_SIZE);
+	}
+
+	public int getMaxLeaseRecoveries() {
+		return maxLeaseRecoveries;
+	}
+
+	public void setMaxLeaseRecoveries(int maxLeaseRecoveries) {
+		this.maxLeaseRecoveries = Math.max(1, maxLeaseRecoveries);
 	}
 
 	public int getMaxRetries() {

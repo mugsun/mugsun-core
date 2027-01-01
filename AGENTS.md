@@ -62,7 +62,7 @@ mugsun 的基础库：BOM 加核心工具与 17 个 Spring Boot Starter（共 19
 
 - 零配置：应用里有 Redis 连接就用 `RedisLockClient`，没有就退回 `LocalLockClient` 并打一条 WARN；`mugsun.lock.type=redis` 时找不到 Redis 拒绝启动。Redis 是可选依赖，引用 Redis 类的代码只能放在 `RedisLockClient` 和 `RedisLockClientFactory` 里。
 - 不传租期 = 占到释放为止并自动续期（默认租期 30 秒，每三分之一续一次）；传了租期 = 固定租期不续。改这条默认行为属于破坏性变更。
-- 切面顺序 `DistributedLockAspect.ORDER`（`LOWEST_PRECEDENCE - 1000`）：在事务外面、在大多数切面里面。
+- 切面顺序 `DistributedLockAspect.ORDER`（`HIGHEST_PRECEDENCE + 50`）在读写分离、分布式事务和默认的 `@Transactional` 外面，先拿锁，提交或回滚完成后再放锁。已有事务内可用 `executeAfterCommit` 或 `releaseAfterTransaction` 延后释放。
 - 释放和续期必须比对持有者令牌（Redis 里用脚本一次做完），不能改成直接删键。
 - `RedisLockClientTest` 用 Testcontainers 起真实 Redis，没有 Docker 的机器自动跳过；改了 Redis 命令或脚本要在有 Docker 的机器上跑过它。
 

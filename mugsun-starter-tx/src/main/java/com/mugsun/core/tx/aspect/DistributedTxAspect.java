@@ -17,7 +17,7 @@ import java.util.List;
 @Aspect
 public class DistributedTxAspect implements Ordered {
 
-	/** 位于 DistributedLockAspect（LOWEST_PRECEDENCE - 1000）之内、@Transactional 之外 */
+	/** 位于 DistributedLockAspect（HIGHEST_PRECEDENCE + 50）之内、默认的 {@code @Transactional} 之外。 */
 	public static final int ORDER = Ordered.LOWEST_PRECEDENCE - 500;
 
 	private final TxTemplate txTemplate;

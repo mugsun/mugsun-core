@@ -29,6 +29,10 @@
 			<artifactId>spring-boot-configuration-processor</artifactId>
 			<optional>true</optional>
 		</dependency>
+		<dependency>
+			<groupId>com.github.ben-manes.caffeine</groupId>
+			<artifactId>caffeine</artifactId>
+		</dependency>
 		<!-- JetCache 本体装配（含 Lettuce remote） -->
 		<dependency>
 			<groupId>com.alicp.jetcache</groupId>

@@ -268,7 +268,7 @@ class JdbcOutboxEndToEndTest {
 		OutboxEvent evt = new OutboxEvent(
 			"evt-retry-1", "tenant.purged", "", "tenant", "t-9", "t-9", "{}",
 			Map.of(), OutboxStatus.PENDING, 0, now.get(), now.get(), "");
-		outboxStore.insert(evt);
+		new JdbcOutboxStore(jdbc, "sys_tx_outbox", false).insert(evt);
 
 		OutboxRelay failingRelay = new OutboxRelay(outboxStore, e -> {
 			throw new RuntimeException("mq-down");
@@ -341,7 +341,7 @@ class JdbcOutboxEndToEndTest {
 		DriverManagerDataSource oracleDs = new DriverManagerDataSource(
 			"jdbc:h2:mem:" + oracleDb + ";DB_CLOSE_DELAY=-1;MODE=Oracle", "sa", "");
 		JdbcTemplate oracleJdbc = new JdbcTemplate(oracleDs);
-		JdbcOutboxStore oracleStore = new JdbcOutboxStore(oracleJdbc);
+		JdbcOutboxStore oracleStore = new JdbcOutboxStore(oracleJdbc, "sys_tx_outbox", false);
 		// H2 MODE=Oracle 会把 '' 转为 NULL；createTableDdl() 须保证 last_error 可空以兼容 Oracle
 		oracleJdbc.execute(oracleStore.createTableDdl());
 

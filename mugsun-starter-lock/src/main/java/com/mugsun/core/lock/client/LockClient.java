@@ -35,4 +35,15 @@ public interface LockClient {
 	 * @return 续上了返回 true；锁已经不在自己手里返回 false
 	 */
 	boolean renew(String key, String token, Duration ttl);
+
+	/**
+	 * 为指定锁原子分配递增的隔离令牌。序号不能随解锁或过期清除。
+	 *
+	 * @param key 锁的完整名字
+	 * @return 大于零且严格递增的序号
+	 * @throws UnsupportedOperationException 当前实现不支持隔离令牌
+	 */
+	default long nextFencingToken(String key) {
+		throw new UnsupportedOperationException("当前锁客户端不支持 fencing token");
+	}
 }

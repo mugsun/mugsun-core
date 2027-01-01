@@ -48,8 +48,18 @@ public record OutboxEvent(
 
 	public static OutboxEvent pending(String topic, String tag, String aggregateType, String aggregateId,
 									  String tenantId, String payload, Map<String, String> headers) {
-		Instant now = Instant.now();
+		return pending(topic, tag, aggregateType, aggregateId, tenantId, payload, headers, null);
+	}
+
+	/** 指定首次投递的绝对时间，传入 {@code null} 表示立即投递。 */
+	public static OutboxEvent pending(String topic, String tag, String aggregateType, String aggregateId,
+									  String tenantId, String payload, Map<String, String> headers, Instant deliverAt) {
 		return new OutboxEvent(null, topic, tag, aggregateType, aggregateId, tenantId, payload, headers,
-			OutboxStatus.PENDING, 0, now, now, "");
+			OutboxStatus.PENDING, 0, deliverAt, null, "");
+	}
+
+	// 沿用原有记录格式，首次到期时间与创建时间相同表示立即投递。
+	boolean immediate() {
+		return nextRetryAt.equals(createdAt);
 	}
 }

@@ -4,6 +4,7 @@ import com.mugsun.core.tool.context.TenantContextHolder;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import java.time.Instant;
 import java.util.Map;
 import java.util.Objects;
 
@@ -27,15 +28,15 @@ public class OutboxTemplate {
 
 	public OutboxEvent enqueue(String topic, String tag, String aggregateType, String aggregateId,
 							   String payload, Map<String, String> headers) {
-		// 配了中继器时必须在真实业务事务里入队：无真实事务时插入即提交、随后的业务失败收不回这条事件，
-		// 还会立刻 triggerAsync 把它发出去（幽灵消息）。没配中继器（只落库待别的巡检投递）不受此限
-		if (relay != null && (!TransactionSynchronizationManager.isActualTransactionActive()
-			|| !TransactionSynchronizationManager.isSynchronizationActive())) {
-			throw new IllegalStateException("Outbox 入队必须在业务数据库事务内调用（当前无事务，业务失败将无法收回已落库的事件）");
-		}
-		String tenantId = TenantContextHolder.currentTenantId().orElse("");
-		OutboxEvent event = OutboxEvent.pending(topic, tag, aggregateType, aggregateId, tenantId, payload, headers);
-		store.insert(event);
+		return enqueue(topic, tag, aggregateType, aggregateId, payload, headers, null);
+	}
+
+	/** 在当前业务事务中入队。指定首次投递的绝对时间，传入 {@code null} 表示提交后立即可投递。 */
+	public OutboxEvent enqueue(String topic, String tag, String aggregateType, String aggregateId,
+							   String payload, Map<String, String> headers, Instant deliverAt) {
+		OutboxEvent event = OutboxTransaction.write(store instanceof JdbcOutboxStore jdbc ? jdbc.dataSource() : null,
+			"Outbox 入队必须在业务数据库事务内调用，数据源须绑定到尚未完成的事务",
+			() -> insert(topic, tag, aggregateType, aggregateId, payload, headers, deliverAt));
 		if (relay != null) {
 			TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
 				@Override
@@ -44,6 +45,33 @@ public class OutboxTemplate {
 				}
 			});
 		}
+		return event;
+	}
+
+	/** 主动选择无事务写入，调用方后续失败无法撤回事件。 */
+	public OutboxEvent enqueueWithoutTransaction(String topic, String aggregateType, String aggregateId, String payload) {
+		return enqueueWithoutTransaction(topic, "", aggregateType, aggregateId, payload, Map.of());
+	}
+
+	/** 主动选择无事务写入，落库后立即通知中继器。已有事务时应使用 {@code enqueue}。 */
+	public OutboxEvent enqueueWithoutTransaction(String topic, String tag, String aggregateType, String aggregateId,
+												String payload, Map<String, String> headers) {
+		if (TransactionSynchronizationManager.isActualTransactionActive()
+			|| (store instanceof JdbcOutboxStore jdbc && OutboxTransaction.enlisted(jdbc.dataSource()))) {
+			throw new IllegalStateException("当前已有事务，请使用 enqueue");
+		}
+		OutboxEvent event = insert(topic, tag, aggregateType, aggregateId, payload, headers, null);
+		if (relay != null) {
+			relay.triggerAsync();
+		}
+		return event;
+	}
+
+	private OutboxEvent insert(String topic, String tag, String aggregateType, String aggregateId,
+							   String payload, Map<String, String> headers, Instant deliverAt) {
+		String tenantId = TenantContextHolder.currentTenantId().orElse("");
+		OutboxEvent event = OutboxEvent.pending(topic, tag, aggregateType, aggregateId, tenantId, payload, headers, deliverAt);
+		store.insert(event);
 		return event;
 	}
 }

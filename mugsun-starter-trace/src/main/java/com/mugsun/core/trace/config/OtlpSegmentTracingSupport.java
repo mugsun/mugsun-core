@@ -79,7 +79,7 @@ final class OtlpSegmentTracingSupport {
 	static final class SegmentTracingObservationHandler extends DefaultTracingObservationHandler {
 
 		private static final String OTEL_SPAN_KEY = SegmentTracingObservationHandler.class.getName() + ".span";
-		private static final String OTEL_SCOPE_STACK_KEY = SegmentTracingObservationHandler.class.getName() + ".scopes";
+		private static final String OTEL_SCOPES_KEY = SegmentTracingObservationHandler.class.getName() + ".scopes";
 
 		private final io.opentelemetry.api.trace.Tracer otelTracer;
 
@@ -128,31 +128,39 @@ final class OtlpSegmentTracingSupport {
 				span.setAttribute(kv.getKey(), kv.getValue());
 			}
 			context.put(OTEL_SPAN_KEY, span);
+			// 同一 Observation 可在不同线程打开作用域。各线程只关闭自己打开的 Scope。
+			context.put(OTEL_SCOPES_KEY, ThreadLocal.<Deque<Scope>>withInitial(ArrayDeque::new));
 		}
 
 		@Override
 		public void onScopeOpened(Observation.Context context) {
-			Span span = context.get(OTEL_SPAN_KEY);
-			if (span == null) {
+			ThreadLocal<Deque<Scope>> scopes = context.get(OTEL_SCOPES_KEY);
+			if (scopes == null) {
 				super.onScopeOpened(context);
 				return;
 			}
-			Scope scope = Context.current().with(span).makeCurrent();
-			Deque<Scope> scopes = context.computeIfAbsent(OTEL_SCOPE_STACK_KEY, key -> new ArrayDeque<>());
-			scopes.push(scope);
+			Span span = context.get(OTEL_SPAN_KEY);
+			if (span != null) {
+				scopes.get().push(span.makeCurrent());
+			}
 		}
 
 		@Override
 		public void onScopeClosed(Observation.Context context) {
-			if (!context.containsKey(OTEL_SPAN_KEY)) {
+			// 同步 Mono 的 doFinally 可能已经停止观察并移除了 span，作用域仍需按栈退出。
+			ThreadLocal<Deque<Scope>> scopes = context.get(OTEL_SCOPES_KEY);
+			if (scopes == null) {
 				super.onScopeClosed(context);
 				return;
 			}
-			Deque<Scope> scopes = context.get(OTEL_SCOPE_STACK_KEY);
-			if (scopes != null && !scopes.isEmpty()) {
-				scopes.pop().close();
-				if (scopes.isEmpty()) {
-					context.remove(OTEL_SCOPE_STACK_KEY);
+			Deque<Scope> stack = scopes.get();
+			try {
+				if (!stack.isEmpty()) {
+					stack.pop().close();
+				}
+			} finally {
+				if (stack.isEmpty()) {
+					scopes.remove();
 				}
 			}
 		}

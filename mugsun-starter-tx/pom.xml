@@ -44,6 +44,34 @@
 			<optional>true</optional>
 		</dependency>
 		<dependency>
+			<groupId>com.mybatis-flex</groupId>
+			<artifactId>mybatis-flex-core</artifactId>
+			<version>${mybatis-flex.version}</version>
+			<optional>true</optional>
+			<exclusions>
+				<exclusion>
+					<groupId>com.mybatis-flex</groupId>
+					<artifactId>mybatis-flex-processor</artifactId>
+				</exclusion>
+			</exclusions>
+		</dependency>
+		<dependency>
+			<groupId>com.mybatis-flex</groupId>
+			<artifactId>mybatis-flex-spring</artifactId>
+			<version>${mybatis-flex.version}</version>
+			<optional>true</optional>
+			<exclusions>
+				<exclusion>
+					<groupId>org.mybatis</groupId>
+					<artifactId>mybatis-spring</artifactId>
+				</exclusion>
+				<exclusion>
+					<groupId>org.springframework</groupId>
+					<artifactId>spring-context-support</artifactId>
+				</exclusion>
+			</exclusions>
+		</dependency>
+		<dependency>
 			<groupId>com.mugsun</groupId>
 			<artifactId>mugsun-starter-mq</artifactId>
 			<version>${mugsun.version}</version>
@@ -69,5 +97,48 @@
 			<artifactId>jqwik</artifactId>
 			<scope>test</scope>
 		</dependency>
+		<dependency>
+			<groupId>org.postgresql</groupId>
+			<artifactId>postgresql</artifactId>
+			<scope>test</scope>
+		</dependency>
+		<dependency>
+			<groupId>org.testcontainers</groupId>
+			<artifactId>testcontainers-junit-jupiter</artifactId>
+			<scope>test</scope>
+		</dependency>
+		<dependency>
+			<groupId>org.testcontainers</groupId>
+			<artifactId>testcontainers-postgresql</artifactId>
+			<scope>test</scope>
+		</dependency>
 	</dependencies>
+
+	<build>
+		<plugins>
+			<plugin>
+				<groupId>org.apache.maven.plugins</groupId>
+				<artifactId>maven-enforcer-plugin</artifactId>
+				<executions>
+					<!-- 直接执行 enforcer:enforce 时检查 Flex 依赖边界，保留父 POM 的生命周期规则。 -->
+					<execution>
+						<id>default-cli</id>
+						<configuration>
+							<rules>
+								<bannedDependencies>
+									<searchTransitive>true</searchTransitive>
+									<excludes>
+										<exclude>com.mybatis-flex:mybatis-flex-processor</exclude>
+										<exclude>org.mybatis:mybatis-spring</exclude>
+										<exclude>org.springframework:spring-context-support</exclude>
+										<exclude>org.springframework:*:[5,6)</exclude>
+									</excludes>
+								</bannedDependencies>
+							</rules>
+						</configuration>
+					</execution>
+				</executions>
+			</plugin>
+		</plugins>
+	</build>
 </project>

@@ -5,17 +5,15 @@ import com.mugsun.core.lock.exception.LockFailedException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.DisposableBean;
+import org.springframework.util.ClassUtils;
 
 import java.time.Duration;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ScheduledFuture;
-import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
 
@@ -40,7 +38,7 @@ import java.util.function.Supplier;
  * }</pre>
  *
  * <p><b>租期</b>：不传租期时，锁一直占到释放为止——按默认租期（30 秒）上锁，每过三分之一租期自动续一次，
- * 所以执行多久都不会中途丢锁；进程崩溃以后没人续期，锁在一个租期内自己放开。传了租期就是固定租期：
+ * 续期失败可能丢锁，可通过 {@link LockHandle#onLockLost(Runnable)} 接收通知。传了租期就是固定租期：
  * 到时间一定放开，不续期，适合「最多只许占这么久」的场合。
  *
  * <p><b>重入</b>：同一个线程已经拿着某把锁，再抢同一把会直接拿到，不会自己把自己卡住；
@@ -68,6 +66,8 @@ public class LockTemplate implements DisposableBean {
 
 	private static final Logger log = LoggerFactory.getLogger(LockTemplate.class);
 
+	private static final String SPRING_TX_MANAGER = "org.springframework.transaction.support.TransactionSynchronizationManager";
+
 	/** 再长的等待和租期，在本地算时间时也按这个上限算，避免换算成纳秒时溢出 */
 	private static final long MAX_NANOS = TimeUnit.DAYS.toNanos(3650);
 
@@ -87,11 +87,7 @@ public class LockTemplate implements DisposableBean {
 	/** 本进程当前拿着的锁。锁是互斥的，所以每个锁名同一时刻最多一条有效记录 */
 	private final ConcurrentHashMap<String, Held> holds = new ConcurrentHashMap<>();
 
-	private final Object renewerMonitor = new Object();
-
-	private volatile ScheduledThreadPoolExecutor renewer;
-
-	private volatile boolean destroyed;
+	private final LockWatchdog watchdog;
 
 	public LockTemplate(LockClient client) {
 		this(client, DEFAULT_KEY_PREFIX, DEFAULT_LEASE_TIME, DEFAULT_RETRY_INTERVAL);
@@ -110,6 +106,23 @@ public class LockTemplate implements DisposableBean {
 		this.keyPrefix = keyPrefix == null ? "" : keyPrefix;
 		this.leaseTime = requirePositive(leaseTime, "leaseTime");
 		this.retryNanos = nanos(requirePositive(retryInterval, "retryInterval"));
+		this.watchdog = new LockWatchdog(client);
+	}
+
+	/**
+	 * 续期与丢锁统计快照，每项自模板创建起累计。
+	 *
+	 * @param successes 成功续期次数
+	 * @param failures 续期异常、超时或所有权不匹配的次数
+	 * @param losses 持有期间发现丢锁或到期的次数，每次持锁最多计一次
+	 * @param maxLagNanos 从预定续期时刻到实际执行的最大延迟，单位纳秒
+	 */
+	public record RenewalStats(long successes, long failures, long losses, long maxLagNanos) {
+	}
+
+	/** 获取当前模板的续期与丢锁统计快照。 */
+	public RenewalStats renewalStats() {
+		return watchdog.stats();
 	}
 
 	/** 抢锁，不等；拿到以后一直占到关闭为止（自动续期） */
@@ -131,11 +144,56 @@ public class LockTemplate implements DisposableBean {
 	 * @return 拿到了返回句柄；没拿到（包括等待时线程被中断）返回空
 	 */
 	public Optional<LockHandle> tryLock(String key, Duration waitTime, Duration leaseTime) {
+		return tryLock(key, waitTime, leaseTime, false);
+	}
+
+	/** 立即尝试获取自动续期的锁并分配隔离令牌。 */
+	public Optional<LockHandle> tryLockWithFencing(String key) {
+		return tryLockWithFencing(key, NO_WAIT);
+	}
+
+	/** 最多等待 {@code waitTime} 获取自动续期的锁并分配隔离令牌。 */
+	public Optional<LockHandle> tryLockWithFencing(String key, Duration waitTime) {
+		return tryLockWithFencing(key, waitTime, null);
+	}
+
+	/**
+	 * 获取带隔离令牌的锁。只有抢锁成功才请求序号，令牌分配耗时计入首个租期。
+	 * 受保护的资源必须自行原子校验并记录已接受的最大序号。重入复用外层令牌。
+	 *
+	 * @param key 锁名
+	 * @param waitTime 最长等待时间
+	 * @param leaseTime 固定租期，传入 {@code null} 或非正数时自动续期
+	 * @return 成功时返回带正数令牌的句柄，超时则为空
+	 * @throws IllegalStateException 试图将已持有的普通锁升级为带令牌的锁
+	 * @throws UnsupportedOperationException 底层客户端不支持隔离令牌
+	 */
+	public Optional<LockHandle> tryLockWithFencing(String key, Duration waitTime, Duration leaseTime) {
+		return tryLock(key, waitTime, leaseTime, true);
+	}
+
+	/** 立即获取带隔离令牌的自动续期锁，未能取得时抛出 {@link LockFailedException}。 */
+	public LockHandle lockWithFencing(String key) {
+		return lockWithFencing(key, NO_WAIT);
+	}
+
+	/** 获取带隔离令牌的自动续期锁，等待超时抛出 {@link LockFailedException}。 */
+	public LockHandle lockWithFencing(String key, Duration waitTime) {
+		return lockWithFencing(key, waitTime, null);
+	}
+
+	/** 获取带隔离令牌的锁，租期规则同 {@link #tryLockWithFencing(String, Duration, Duration)}。 */
+	public LockHandle lockWithFencing(String key, Duration waitTime, Duration leaseTime) {
+		return tryLockWithFencing(key, waitTime, leaseTime)
+			.orElseThrow(() -> new LockFailedException(key, DEFAULT_FAIL_MESSAGE));
+	}
+
+	private Optional<LockHandle> tryLock(String key, Duration waitTime, Duration leaseTime, boolean fencing) {
 		if (key == null || key.isBlank()) {
 			throw new IllegalArgumentException("锁名不能为空");
 		}
 		String fullKey = keyPrefix + key;
-		Held reentered = reenter(fullKey);
+		Held reentered = reenter(fullKey, fencing);
 		if (reentered != null) {
 			return Optional.of(new Handle(key, reentered));
 		}
@@ -148,7 +206,26 @@ public class LockTemplate implements DisposableBean {
 			long start = System.nanoTime();
 			String token = instanceId + ":" + sequence.incrementAndGet();
 			if (client.tryAcquire(fullKey, token, ttl)) {
-				return Optional.of(new Handle(key, hold(fullKey, token, ttl, autoRenew, start)));
+				long remainingLease = start + nanos(ttl) - System.nanoTime();
+				if (remainingLease <= 0) {
+					releaseAcquired(fullKey, token);
+					if (deadline - System.nanoTime() <= 0) {
+						return Optional.empty();
+					}
+					continue;
+				}
+				long fence = fencing ? allocateFence(fullKey, token) : 0;
+				Held held = hold(fullKey, token, ttl, autoRenew, start, fence);
+				if (held != null) {
+					Handle handle = new Handle(key, held);
+					if (handle.isHeld()) {
+						return Optional.of(handle);
+					}
+					handle.close();
+				}
+				if (deadline - System.nanoTime() <= 0) {
+					return Optional.empty();
+				}
 			}
 			long remaining = deadline - System.nanoTime();
 			if (remaining <= 0 || !pause(Math.min(remaining, nextRetryNanos()))) {
@@ -165,10 +242,121 @@ public class LockTemplate implements DisposableBean {
 	/** 同 {@link #execute(String, Duration, Supplier)}，租期的含义见 {@link #tryLock(String, Duration, Duration)} */
 	public <T> T execute(String key, Duration waitTime, Duration leaseTime, Supplier<T> action) {
 		Objects.requireNonNull(action, "action");
+		try (LockHandle handle = acquire(key, waitTime, leaseTime)) {
+			return action.get();
+		}
+	}
+
+	private LockHandle acquire(String key, Duration waitTime, Duration leaseTime) {
 		LockHandle handle = tryLock(key, waitTime, leaseTime)
 			.orElseThrow(() -> new LockFailedException(key, DEFAULT_FAIL_MESSAGE));
-		try (handle) {
+		if (!handle.isHeld()) {
+			handle.close();
+			throw new LockFailedException(key, DEFAULT_FAIL_MESSAGE);
+		}
+		return handle;
+	}
+
+	/**
+	 * 拿锁后立即执行业务，延后到当前事务提交或回滚完成时释放。持锁期间自动续期。
+	 * 没有可用的事务同步时，业务结束即释放。
+	 *
+	 * @param <T> 返回值类型
+	 * @param key 锁名
+	 * @param waitTime 最长等待时间
+	 * @param action 持锁执行的业务
+	 * @return 业务返回值
+	 * @throws LockFailedException 未能取得锁
+	 */
+	public <T> T executeAfterCommit(String key, Duration waitTime, Supplier<T> action) {
+		return executeAfterCommit(key, waitTime, null, action);
+	}
+
+	/**
+	 * 拿锁后立即执行业务，即使业务抛出异常，也在当前事务完成后释放。
+	 * 固定租期应覆盖业务和事务完成所需的总时间。
+	 *
+	 * @param <T> 返回值类型
+	 * @param key 锁名
+	 * @param waitTime 最长等待时间
+	 * @param leaseTime 固定租期，传入 {@code null} 时自动续期
+	 * @param action 持锁执行的业务
+	 * @return 业务返回值
+	 * @throws LockFailedException 未能取得锁
+	 */
+	public <T> T executeAfterCommit(String key, Duration waitTime, Duration leaseTime, Supplier<T> action) {
+		Objects.requireNonNull(action, "action");
+		LockHandle handle = acquire(key, waitTime, leaseTime);
+		try {
 			return action.get();
+		} finally {
+			releaseAfterTransaction(handle);
+		}
+	}
+
+	/**
+	 * 拿锁后立即执行任务，自动续期至当前事务完成。没有可用的事务同步时，任务结束即释放。
+	 *
+	 * @param key 锁名
+	 * @param waitTime 最长等待时间
+	 * @param action 持锁执行的任务
+	 * @throws LockFailedException 未能取得锁
+	 */
+	public void runAfterCommit(String key, Duration waitTime, Runnable action) {
+		runAfterCommit(key, waitTime, null, action);
+	}
+
+	/**
+	 * 拿锁后立即执行任务，在当前事务提交或回滚完成时释放，固定租期到期后不续期。
+	 *
+	 * @param key 锁名
+	 * @param waitTime 最长等待时间
+	 * @param leaseTime 固定租期，传入 {@code null} 时自动续期
+	 * @param action 持锁执行的任务
+	 * @throws LockFailedException 未能取得锁
+	 */
+	public void runAfterCommit(String key, Duration waitTime, Duration leaseTime, Runnable action) {
+		Objects.requireNonNull(action, "action");
+		executeAfterCommit(key, waitTime, leaseTime, () -> {
+			action.run();
+			return null;
+		});
+	}
+
+	/**
+	 * 当前线程是否存在实际的 Spring 事务。未安装事务支持时返回 {@code false}。
+	 *
+	 * @return 是否存在实际事务
+	 */
+	public boolean isTransactionActive() {
+		return springTxPresent() && SpringTransactionLockBridge.isTransactionActive();
+	}
+
+	/**
+	 * 接管句柄并在当前 Spring 事务提交或回滚后关闭。调用方应在 {@code finally} 中调用，
+	 * 之后不再自行关闭句柄。缺少事务支持、未启用同步或注册失败时立即关闭。
+	 *
+	 * @param handle 待释放的锁句柄
+	 */
+	public void releaseAfterTransaction(LockHandle handle) {
+		Objects.requireNonNull(handle, "handle");
+		boolean registered = false;
+		try {
+			if (springTxPresent()) {
+				registered = SpringTransactionLockBridge.defer(() -> {
+					if (handle instanceof Handle internal) {
+						internal.close(true);
+					} else {
+						handle.close();
+					}
+				});
+			}
+		} catch (RuntimeException ex) {
+			log.warn("event=lock_release_registration_failed 无法注册事务同步，将立即释放锁", ex);
+		} finally {
+			if (!registered) {
+				handle.close();
+			}
 		}
 	}
 
@@ -197,118 +385,88 @@ public class LockTemplate implements DisposableBean {
 		if (handle.isEmpty()) {
 			return false;
 		}
-		try (LockHandle held = handle.get()) {
+		LockHandle held = handle.get();
+		if (!held.isHeld()) {
+			held.close();
+			return false;
+		}
+		try (held) {
 			action.run();
 		}
 		return true;
 	}
 
-	/** 应用关闭时停掉续期线程。还没释放的锁不在这里强行放：持有它的代码可能还在执行，等它自己关闭或者到期 */
-	@Override
-	public void destroy() {
-		ScheduledThreadPoolExecutor executor;
-		synchronized (renewerMonitor) {
-			destroyed = true;
-			executor = renewer;
-			renewer = null;
-		}
-		if (executor != null) {
-			executor.shutdownNow();
+	private long allocateFence(String key, String token) {
+		try {
+			long value = client.nextFencingToken(key);
+			if (value <= 0) {
+				throw new IllegalStateException("fencing token 必须为正数");
+			}
+			return value;
+		} catch (RuntimeException | Error failure) {
+			releaseAcquired(key, token);
+			throw failure;
 		}
 	}
 
-	private Held reenter(String fullKey) {
+	/** 应用关闭时停掉续期线程。还没释放的锁不在这里强行放：持有它的代码可能还在执行，等它自己关闭或者到期 */
+	@Override
+	public void destroy() {
+		watchdog.shutdown();
+	}
+
+	private Held reenter(String fullKey, boolean fencing) {
 		Held held = holds.get(fullKey);
 		if (held == null || held.owner != Thread.currentThread()) {
 			return null;
 		}
 		synchronized (held) {
-			if (held.released || !held.valid(System.nanoTime())) {
+			if (!held.heldNow()) {
 				return null;
+			}
+			if (fencing && held.fence == 0) {
+				throw new IllegalStateException("请在最外层加锁时启用 fencing token");
 			}
 			held.count++;
 			return held;
 		}
 	}
 
-	private Held hold(String fullKey, String token, Duration ttl, boolean autoRenew, long startNanos) {
-		Held held = new Held(fullKey, token, ttl, autoRenew, Thread.currentThread(), startNanos);
+	private Held hold(String fullKey, String token, Duration ttl, boolean autoRenew, long startNanos, long fence) {
+		var lease = watchdog.new Lease(fullKey, token, ttl, nanos(ttl), startNanos);
+		Held held = new Held(fullKey, token, lease, fence);
+		if (!held.heldNow()) {
+			releaseAcquired(fullKey, token);
+			return null;
+		}
 		// 上一条记录如果还在，只可能是已经失效、持有者还没关闭的：直接盖掉，它关闭时按对象比对，不会删错
 		holds.put(fullKey, held);
-		if (autoRenew) {
-			try {
-				startRenewing(held);
-			} catch (RuntimeException | Error e) {
-				release(held);
-				throw e;
-			}
+		try {
+			lease.start(autoRenew);
+		} catch (RuntimeException | Error e) {
+			release(held, false, null);
+			throw e;
 		}
 		return held;
 	}
 
-	private void startRenewing(Held held) {
-		long periodMillis = Math.max(1, held.ttl.toMillis() / 3);
-		ScheduledFuture<?> task = renewer().scheduleWithFixedDelay(() -> renew(held), periodMillis, periodMillis,
-			TimeUnit.MILLISECONDS);
-		synchronized (held) {
-			if (held.released || held.lost) {
-				task.cancel(false);
-			} else {
-				held.renewTask = task;
-			}
-		}
-	}
-
-	private void renew(Held held) {
-		synchronized (held) {
-			if (held.released || held.lost) {
-				return;
-			}
-		}
-		long start = System.nanoTime();
-		boolean renewed;
-		try {
-			renewed = client.renew(held.key, held.token, held.ttl);
-		} catch (RuntimeException e) {
-			log.warn("锁 {} 续期出错，下一轮再试：{}", held.key, e.toString());
-			return;
-		}
-		if (renewed) {
-			held.validUntilNanos = start + nanos(held.ttl);
-			return;
-		}
-		ScheduledFuture<?> task;
+	private void release(Held held, boolean afterCompletion, LockHandle handle) {
 		synchronized (held) {
 			if (held.released) {
-				// 续期和释放撞在一起、释放先到：锁是自己放掉的，不是丢了
 				return;
 			}
-			held.lost = true;
-			task = held.renewTask;
-			held.renewTask = null;
-		}
-		if (task != null) {
-			task.cancel(false);
-		}
-		log.warn("锁 {} 已经不在自己手里（到期或者被清掉了），停止续期；持有它的代码还在执行，这期间别的实例可能进入", held.key);
-	}
-
-	private void release(Held held) {
-		ScheduledFuture<?> task;
-		boolean wasValid;
-		synchronized (held) {
-			if (held.released || --held.count > 0) {
+			if (--held.count > 0) {
+				held.lease.detach(handle);
 				return;
 			}
 			held.released = true;
-			wasValid = held.valid(System.nanoTime());
-			task = held.renewTask;
-			held.renewTask = null;
-		}
-		if (task != null) {
-			task.cancel(false);
+			held.lease.stop();
 		}
 		holds.remove(held.key, held);
+		if (!afterCompletion && isTransactionActive()) {
+			log.warn("event=lock_release_in_active_transaction key={} 事务完成前释放最外层锁，其他调用可能提前进入临界区。"
+				+ "请在 @Transactional 外获取锁，或使用 executeAfterCommit / releaseAfterTransaction", held.key);
+		}
 		boolean released;
 		try {
 			released = client.release(held.key, held.token);
@@ -316,41 +474,16 @@ public class LockTemplate implements DisposableBean {
 			log.warn("释放锁 {} 出错，它会在租期到了以后自己放开：{}", held.key, e.toString());
 			return;
 		}
-		if (released || held.lost) {
-			// 正常释放；或者续期时已经发现锁丢了，当时报过一次
-			return;
-		}
-		long heldMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - held.acquiredAtNanos);
-		if (wasValid) {
-			log.warn("释放锁 {} 时它已经不在自己手里（存锁的地方数据被清掉了），占用的 {} 毫秒里别的实例可能已经进入", held.key, heldMillis);
-		} else if (held.autoRenew) {
-			log.warn("锁 {} 续期一直没成功，占用 {} 毫秒后已经到期，到期以后别的实例可能已经进入", held.key, heldMillis);
-		} else {
-			log.warn("锁 {} 占用了 {} 毫秒，超过了租期 {} 毫秒，到期以后别的实例可能已经进入；调大租期，或者不传租期让它自动续", held.key,
-				heldMillis, held.ttl.toMillis());
+		if (!released) {
+			held.lease.lose();
 		}
 	}
 
-	private ScheduledThreadPoolExecutor renewer() {
-		ScheduledThreadPoolExecutor executor = renewer;
-		if (executor != null) {
-			return executor;
-		}
-		synchronized (renewerMonitor) {
-			if (destroyed) {
-				throw new IllegalStateException("应用正在关闭，不能再加需要自动续期的锁");
-			}
-			if (renewer == null) {
-				// 续期只是一条很轻的 Redis 命令，一个守护线程够用；用到自动续期时才创建
-				ScheduledThreadPoolExecutor created = new ScheduledThreadPoolExecutor(1, runnable -> {
-					Thread thread = new Thread(runnable, "mugsun-lock-renew");
-					thread.setDaemon(true);
-					return thread;
-				});
-				created.setRemoveOnCancelPolicy(true);
-				renewer = created;
-			}
-			return renewer;
+	private void releaseAcquired(String key, String token) {
+		try {
+			client.release(key, token);
+		} catch (RuntimeException e) {
+			log.warn("加锁未完成，释放锁 {} 出错：{}", key, e.toString());
 		}
 	}
 
@@ -367,6 +500,14 @@ public class LockTemplate implements DisposableBean {
 			Thread.currentThread().interrupt();
 			return false;
 		}
+	}
+
+	// 运行上下文可以屏蔽依赖，实际加载桥接类的加载器也必须能解析它。
+	private static boolean springTxPresent() {
+		ClassLoader context = ClassUtils.getDefaultClassLoader();
+		ClassLoader owner = LockTemplate.class.getClassLoader();
+		return ClassUtils.isPresent(SPRING_TX_MANAGER, context)
+			&& (context == owner || ClassUtils.isPresent(SPRING_TX_MANAGER, owner));
 	}
 
 	private static Duration requirePositive(Duration value, String name) {
@@ -391,42 +532,25 @@ public class LockTemplate implements DisposableBean {
 
 		final String token;
 
-		final Duration ttl;
+		final LockWatchdog.Lease lease;
 
-		final boolean autoRenew;
+		final long fence;
 
-		final Thread owner;
-
-		final long acquiredAtNanos;
-
-		/** 本地认为锁有效到什么时候：加锁或最近一次续期成功的发起时刻加租期 */
-		volatile long validUntilNanos;
-
-		/** 续期时发现锁已经不在自己手里 */
-		volatile boolean lost;
+		final Thread owner = Thread.currentThread();
 
 		int count = 1;
 
 		boolean released;
 
-		ScheduledFuture<?> renewTask;
-
-		Held(String key, String token, Duration ttl, boolean autoRenew, Thread owner, long startNanos) {
+		Held(String key, String token, LockWatchdog.Lease lease, long fence) {
 			this.key = key;
 			this.token = token;
-			this.ttl = ttl;
-			this.autoRenew = autoRenew;
-			this.owner = owner;
-			this.acquiredAtNanos = startNanos;
-			this.validUntilNanos = startNanos + nanos(ttl);
-		}
-
-		boolean valid(long now) {
-			return !lost && validUntilNanos - now > 0;
+			this.lease = lease;
+			this.fence = fence;
 		}
 
 		synchronized boolean heldNow() {
-			return !released && valid(System.nanoTime());
+			return !released && lease.valid(System.nanoTime());
 		}
 	}
 
@@ -436,7 +560,9 @@ public class LockTemplate implements DisposableBean {
 
 		private final Held held;
 
-		private final AtomicBoolean closed = new AtomicBoolean();
+		private volatile boolean closed;
+
+		private boolean watching;
 
 		Handle(String key, Held held) {
 			this.key = key;
@@ -450,14 +576,39 @@ public class LockTemplate implements DisposableBean {
 
 		@Override
 		public boolean isHeld() {
-			return !closed.get() && held.heldNow();
+			return !closed && held.heldNow();
+		}
+
+		@Override
+		public long fencingToken() {
+			return held.fence;
+		}
+
+		@Override
+		public synchronized void onLockLost(Runnable callback) {
+			Objects.requireNonNull(callback, "callback");
+			if (closed) {
+				throw new IllegalStateException("锁句柄已关闭");
+			}
+			if (!watching) {
+				watching = true;
+				held.lease.onLoss(this, callback);
+			}
 		}
 
 		@Override
 		public void close() {
-			if (closed.compareAndSet(false, true)) {
-				release(held);
+			close(false);
+		}
+
+		private void close(boolean afterCompletion) {
+			synchronized (this) {
+				if (closed) {
+					return;
+				}
+				closed = true;
 			}
+			release(held, afterCompletion, this);
 		}
 	}
 }

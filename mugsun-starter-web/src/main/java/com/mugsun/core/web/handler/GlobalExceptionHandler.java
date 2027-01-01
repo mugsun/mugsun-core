@@ -99,13 +99,17 @@ public class GlobalExceptionHandler {
 	@ExceptionHandler(Exception.class)
 	public ResponseEntity<R<Void>> handleException(Exception e, HttpServletRequest request) {
 		log.error("系统未捕获异常", e);
-		errorLogListeners.orderedStream().forEach(listener -> {
-			try {
-				listener.onError(request, e);
-			} catch (Exception ex) {
-				log.warn("错误日志监听器执行失败：{}", ex.getMessage());
-			}
-		});
+		try {
+			errorLogListeners.orderedStream().forEach(listener -> {
+				try {
+					listener.onError(request, e);
+				} catch (Exception ex) {
+					log.warn("错误日志监听器执行失败：{}", ex.getMessage());
+				}
+			});
+		} catch (Exception ex) {
+			log.warn("解析错误日志监听器失败：{}", ex.getMessage());
+		}
 		return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(R.fail(ResultCode.SERVER_ERROR));
 	}
 }

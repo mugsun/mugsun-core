@@ -3,10 +3,13 @@ package com.mugsun.core.trace.config;
 import com.mugsun.core.trace.TraceObservations;
 import com.mugsun.core.trace.TraceResolver;
 import com.mugsun.core.trace.TraceSegment;
+import com.mugsun.core.trace.web.TraceServletFilter;
+import com.mugsun.core.trace.web.TraceWebFilter;
 import com.sun.net.httpserver.HttpServer;
 import io.micrometer.observation.Observation;
 import io.micrometer.observation.ObservationRegistry;
 import io.opentelemetry.api.common.AttributeKey;
+import io.opentelemetry.api.trace.Span;
 import io.opentelemetry.api.trace.StatusCode;
 import io.opentelemetry.sdk.common.CompletableResultCode;
 import io.opentelemetry.sdk.trace.ReadWriteSpan;
@@ -14,21 +17,34 @@ import io.opentelemetry.sdk.trace.ReadableSpan;
 import io.opentelemetry.sdk.trace.SdkTracerProvider;
 import io.opentelemetry.sdk.trace.SpanProcessor;
 import io.opentelemetry.sdk.trace.data.SpanData;
+import jakarta.servlet.DispatcherType;
+import jakarta.servlet.RequestDispatcher;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.micrometer.observation.autoconfigure.ObservationAutoConfiguration;
 import org.springframework.boot.test.context.FilteredClassLoader;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.mock.web.server.MockServerWebExchange;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 
 import java.net.InetSocketAddress;
+import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @DisplayName("OTLP 链路桥接自动装配（无循环依赖与 W3C TraceSegment 同 traceId 映射）")
 class TraceOtlpAutoConfigurationTest {
@@ -119,6 +135,129 @@ class TraceOtlpAutoConfigurationTest {
 				assertThat(sysSpan.getResource().getAttributes()
 					.get(AttributeKey.stringKey("service.name")))
 					.isEqualTo("mugsun-system");
+			});
+	}
+
+	@Test
+	void servletRedispatchesExportDistinctSampledChildrenAndCloseEveryScope() {
+		List<SpanData> recorded = new CopyOnWriteArrayList<>();
+		withObservationRunner.withPropertyValues("mugsun.trace.otlp.enabled=true")
+			.withBean(SpanProcessor.class, () -> capturingProcessor(recorded))
+			.run(ctx -> {
+				ObservationRegistry registry = ctx.getBean(ObservationRegistry.class);
+				var filter = new TraceServletFilter(new TraceResolver(true), () -> registry);
+				var request = new MockHttpServletRequest("GET", "/");
+				var response = new MockHttpServletResponse();
+				var original = io.opentelemetry.context.Context.current();
+				List<TraceSegment> segments = new java.util.ArrayList<>();
+				for (var type : List.of(DispatcherType.REQUEST, DispatcherType.ASYNC, DispatcherType.ERROR)) {
+					request.setDispatcherType(type);
+					if (type == DispatcherType.ERROR) {
+						request.setAttribute(RequestDispatcher.ERROR_REQUEST_URI, "/");
+					}
+					filter.doFilter(request, response, (req, res) -> {
+						var segment = TraceSegment.fromMdc();
+						segments.add(segment);
+						var span = Span.current().getSpanContext();
+						assertThat(span.isSampled()).isTrue();
+						assertThat(span.getTraceId()).isEqualTo(segment.traceId());
+						assertThat(span.getSpanId()).isEqualTo(segment.spanId());
+					});
+					assertThat(io.opentelemetry.context.Context.current()).isSameAs(original);
+					assertThat(registry.getCurrentObservation()).isNull();
+					assertThat(TraceSegment.fromMdc()).isNull();
+				}
+				assertThat(recorded).hasSize(3).allSatisfy(span -> {
+					assertThat(span.getSpanContext().isValid()).isTrue();
+					assertThat(span.getSpanContext().isSampled()).isTrue();
+				});
+				assertThat(recorded.getFirst().getParentSpanContext().isValid()).isFalse();
+				assertThat(recorded).extracting(SpanData::getTraceId).containsOnly(segments.getFirst().traceId());
+				assertThat(recorded).extracting(SpanData::getSpanId).doesNotHaveDuplicates()
+					.containsExactlyElementsOf(segments.stream().map(TraceSegment::spanId).toList());
+				assertThat(recorded.subList(1, 3)).allSatisfy(child -> {
+					assertThat(child.getParentSpanContext().isValid()).isTrue();
+					assertThat(child.getParentSpanContext().getTraceId()).isEqualTo(segments.getFirst().traceId());
+					assertThat(child.getParentSpanId()).isEqualTo(segments.getFirst().spanId());
+				});
+			});
+	}
+
+	@ParameterizedTest
+	@ValueSource(booleans = {false, true})
+	void synchronousWebFluxTerminationRestoresOtelScope(boolean fail) {
+		List<SpanData> recorded = new CopyOnWriteArrayList<>();
+		withObservationRunner.withPropertyValues("mugsun.trace.otlp.enabled=true")
+			.withBean(SpanProcessor.class, () -> capturingProcessor(recorded))
+			.run(ctx -> {
+				ObservationRegistry registry = ctx.getBean(ObservationRegistry.class);
+				TraceWebFilter filter = new TraceWebFilter(new TraceResolver(), () -> registry);
+				var exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/").build());
+				var failure = new IllegalStateException("chain");
+				try (var root = io.opentelemetry.context.Context.root().makeCurrent()) {
+					Mono<Void> result = filter.filter(exchange, request -> {
+						var current = Span.current().getSpanContext();
+						assertThat(current.isValid()).isTrue();
+						assertThat(current.getSpanId()).isEqualTo(TraceWebFilter.segmentOf(request).spanId());
+						return fail ? Mono.error(failure) : Mono.empty();
+					});
+					if (fail) {
+						assertThatThrownBy(() -> result.block(Duration.ofSeconds(5))).isSameAs(failure);
+					} else {
+						result.block(Duration.ofSeconds(5));
+					}
+					assertThat(Span.current().getSpanContext().isValid()).isFalse();
+					assertThat(registry.getCurrentObservation()).isNull();
+					assertThat(recorded).hasSize(1);
+					assertThat(recorded.getFirst().getStatus().getStatusCode())
+						.isEqualTo(fail ? StatusCode.ERROR : StatusCode.UNSET);
+				}
+			});
+	}
+
+	@ParameterizedTest
+	@ValueSource(booleans = {false, true})
+	void deferredWebFluxTerminationRestoresCallerAndPublishOnThread(boolean fail) {
+		var recorded = new CopyOnWriteArrayList<SpanData>();
+		withObservationRunner.withPropertyValues("mugsun.trace.otlp.enabled=true")
+			.withBean(SpanProcessor.class, () -> capturingProcessor(recorded))
+			.run(ctx -> {
+				var registry = ctx.getBean(ObservationRegistry.class);
+				var filter = new TraceWebFilter(new TraceResolver(), () -> registry);
+				var exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/").build());
+				var worker = Schedulers.newSingle("trace-test");
+				var signalThread = new AtomicReference<Thread>();
+				var failure = new IllegalStateException("async");
+				var timeout = Duration.ofSeconds(5);
+				try {
+					assertThat(Span.current().getSpanContext().isValid()).isFalse();
+					Mono<Void> result = filter.filter(exchange, request -> Mono.defer(() -> {
+						assertThat(Span.current().getSpanContext().getSpanId())
+							.isEqualTo(TraceWebFilter.segmentOf(request).spanId());
+						return Mono.just("v1").publishOn(worker).flatMap(value -> {
+							signalThread.set(Thread.currentThread());
+							return fail ? Mono.error(failure) : Mono.empty();
+						});
+					}));
+					if (fail) {
+						assertThatThrownBy(() -> result.block(timeout)).isSameAs(failure);
+					} else {
+						result.block(timeout);
+					}
+					assertThat(Span.current().getSpanContext().isValid()).isFalse();
+					assertThat(registry.getCurrentObservation()).isNull();
+					// 在相同工作线程排到终止信号之后，确保 doFinally 已执行。
+					Mono.fromRunnable(() -> {
+						assertThat(Thread.currentThread()).isSameAs(signalThread.get());
+						assertThat(Span.current().getSpanContext().isValid()).isFalse();
+						assertThat(registry.getCurrentObservation()).isNull();
+					}).subscribeOn(worker).block(timeout);
+					assertThat(recorded).hasSize(1);
+					assertThat(recorded.getFirst().getStatus().getStatusCode())
+						.isEqualTo(fail ? StatusCode.ERROR : StatusCode.UNSET);
+				} finally {
+					worker.dispose();
+				}
 			});
 	}
 

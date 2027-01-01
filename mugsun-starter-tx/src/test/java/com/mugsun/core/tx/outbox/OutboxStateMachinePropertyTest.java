@@ -61,7 +61,7 @@ class OutboxStateMachinePropertyTest {
 	private static final DataSourceTransactionManager PG_TX_MANAGER = new DataSourceTransactionManager(PG_DS);
 	private static final TxTemplate PG_TX = new TxTemplate(
 		new LocalTxCoordinator(new SpringTransactionBridge(PG_TX_MANAGER)), 30);
-	private static final JdbcOutboxStore PG_OUTBOX = new JdbcOutboxStore(PG_JDBC);
+	private static final JdbcOutboxStore PG_OUTBOX = new JdbcOutboxStore(PG_JDBC, "sys_tx_outbox", false);
 	private static final JdbcProcessedEventStore PG_PROCESSED = new JdbcProcessedEventStore(PG_JDBC);
 
 	private static final DriverManagerDataSource ORACLE_DS = new DriverManagerDataSource(
@@ -72,7 +72,7 @@ class OutboxStateMachinePropertyTest {
 	private static final DataSourceTransactionManager ORACLE_TX_MANAGER = new DataSourceTransactionManager(ORACLE_DS);
 	private static final TxTemplate ORACLE_TX = new TxTemplate(
 		new LocalTxCoordinator(new SpringTransactionBridge(ORACLE_TX_MANAGER)), 30);
-	private static final JdbcOutboxStore ORACLE_OUTBOX = new JdbcOutboxStore(ORACLE_JDBC);
+	private static final JdbcOutboxStore ORACLE_OUTBOX = new JdbcOutboxStore(ORACLE_JDBC, "sys_tx_outbox", false);
 
 	static {
 		PG_JDBC.execute(PG_OUTBOX.createTableDdl());
@@ -148,7 +148,7 @@ class OutboxStateMachinePropertyTest {
 	void zombieProcessingEventuallyReachesDeadUnderRepeatedWorkerCrashes() {
 		resetPgTables();
 		MutableClock clock = new MutableClock(Instant.parse("2026-12-26T00:00:00Z"));
-		int maxRetries = 2;
+		int maxRecoveries = 3;
 		long lockTimeoutMs = 60_000L;
 
 		OutboxEvent poison = new OutboxEvent(
@@ -156,23 +156,23 @@ class OutboxStateMachinePropertyTest {
 			Map.of(), OutboxStatus.PENDING, 0, clock.instant(), clock.instant(), "");
 		PG_OUTBOX.insert(poison);
 
-		// Simulate repeated worker crashes (kill -9) mid-PROCESSING across maxRetries + 1 attempts
-		for (int attempt = 0; attempt <= maxRetries; attempt++) {
+		// Worker crashes consume only the lease budget, even with zero delivery retries.
+		for (int attempt = 0; attempt < maxRecoveries; attempt++) {
 			List<OutboxEvent> claimed = PG_OUTBOX.claimBatch("crasher-" + attempt, 10, clock.instant());
 			assertThat(claimed).hasSize(1);
-			assertThat(claimed.get(0).retryCount()).isEqualTo(attempt);
+			assertThat(claimed.get(0).retryCount()).isZero();
 			// Worker dies without calling markSent/markRetry/markDead -> clock advances past lockTimeoutMs
 			clock.advanceMillis(lockTimeoutMs + 1_000L);
-			if (attempt < maxRetries) {
-				PG_OUTBOX.resetStaleProcessing(clock.instant().minusMillis(lockTimeoutMs), clock.instant());
+			if (attempt + 1 < maxRecoveries) {
+				PG_OUTBOX.resetStaleProcessing(clock.instant().minusMillis(lockTimeoutMs), clock.instant(), 0, maxRecoveries);
 			}
 		}
 
-		// After maxRetries + 1 crash recoveries, healthy relay MUST mark DEAD without calling poison publisher
+		// The final stale lease reaches the configured recovery limit.
 		AtomicInteger poisonInvocations = new AtomicInteger();
 		OutboxRelay healthyRelay = new OutboxRelay(PG_OUTBOX, e -> {
 			poisonInvocations.incrementAndGet();
-		}, "healthy-worker", 10, maxRetries, 1000, 5000, lockTimeoutMs, clock);
+		}, "healthy-worker", 10, 0, maxRecoveries, 1000, 5000, lockTimeoutMs, clock);
 		assertThat(healthyRelay.pollOnce()).isZero();
 		assertThat(poisonInvocations.get()).isZero();
 
@@ -181,7 +181,10 @@ class OutboxStateMachinePropertyTest {
 			.isEqualTo(OutboxStatus.DEAD.name());
 		assertThat(PG_JDBC.queryForObject(
 			"SELECT retry_count FROM sys_tx_outbox WHERE id = ?", Integer.class, poison.id()))
-			.isEqualTo(maxRetries + 1);
+			.isZero();
+		assertThat(PG_JDBC.queryForObject(
+			"SELECT lease_recovery_count FROM sys_tx_outbox WHERE id = ?", Integer.class, poison.id()))
+			.isEqualTo(maxRecoveries);
 		assertThat(PG_OUTBOX.claimBatch("healthy-worker", 10, clock.instant())).isEmpty();
 	}
 
@@ -305,6 +308,7 @@ class OutboxStateMachinePropertyTest {
 
 		// Model-side ghost state for verifying invariants after every step
 		Map<String, Integer> maxRetrySeen = new HashMap<>();
+		Map<String, Integer> maxRecoverySeen = new HashMap<>();
 		Set<String> everPublished = new HashSet<>();
 		Map<String, HeldClaim> workerHeld = new HashMap<>();
 		Map<String, OutboxEvent> pausedPublished = new HashMap<>();
@@ -438,7 +442,8 @@ class OutboxStateMachinePropertyTest {
 				}
 			}
 
-			assertAllInvariants(eventIds, groups, maxRetries, maxRetrySeen, everPublished, sideEffects, expectedCommitted);
+			assertAllInvariants(eventIds, groups, maxRetries, maxRetrySeen, maxRecoverySeen,
+				everPublished, sideEffects, expectedCommitted);
 		}
 
 		// Liveness drain: advance clock past lockTimeout + max backoff and relay to completion
@@ -448,9 +453,9 @@ class OutboxStateMachinePropertyTest {
 		for (int round = 0; round < maxRetries + 4; round++) {
 			clock.advanceMillis(lockTimeoutMs + 310_000L);
 			drainRelay.pollOnce();
+			assertAllInvariants(eventIds, groups, maxRetries, maxRetrySeen, maxRecoverySeen,
+				everPublished, sideEffects, expectedCommitted);
 		}
-
-		assertAllInvariants(eventIds, groups, maxRetries, maxRetrySeen, everPublished, sideEffects, expectedCommitted);
 
 		// Liveness: EVERY committed event MUST reach terminal SENT or DEAD
 		for (String eid : eventIds) {
@@ -477,13 +482,15 @@ class OutboxStateMachinePropertyTest {
 		String[] groups,
 		int maxRetries,
 		Map<String, Integer> maxRetrySeen,
+		Map<String, Integer> maxRecoverySeen,
 		Set<String> everPublished,
 		Map<String, AtomicInteger> sideEffects,
 		Map<String, Boolean> expectedCommitted
 	) {
 		for (String eid : eventIds) {
 			Map<String, Object> row = PG_JDBC.queryForMap(
-				"SELECT status, retry_count, locked_by, locked_at FROM sys_tx_outbox WHERE id = ?", eid);
+				"SELECT status, retry_count, lease_recovery_count, locked_by, locked_at, claim_token, last_error"
+					+ " FROM sys_tx_outbox WHERE id = ?", eid);
 			String status = (String) row.get("status");
 			int retry = ((Number) row.get("retry_count")).intValue();
 			Object lockedBy = row.get("locked_by");
@@ -493,6 +500,10 @@ class OutboxStateMachinePropertyTest {
 			assertThat(retry).isGreaterThanOrEqualTo(maxRetrySeen.get(eid));
 			assertThat(retry).isLessThanOrEqualTo(maxRetries + 1);
 			maxRetrySeen.put(eid, retry);
+			int recoveries = ((Number) row.get("lease_recovery_count")).intValue();
+			int recoveryLimit = OutboxProperties.DEFAULT_MAX_LEASE_RECOVERIES;
+			assertThat(recoveries).isBetween(maxRecoverySeen.getOrDefault(eid, 0), recoveryLimit);
+			maxRecoverySeen.put(eid, recoveries);
 
 			if ("PROCESSING".equals(status)) {
 				assertThat(lockedBy).isNotNull();
@@ -500,12 +511,23 @@ class OutboxStateMachinePropertyTest {
 			} else {
 				assertThat(lockedBy).isNull();
 				assertThat(lockedAt).isNull();
+				assertThat(row.get("claim_token")).isNull();
 			}
 			if ("SENT".equals(status)) {
 				assertThat(everPublished).contains(eid);
 			}
 			if ("DEAD".equals(status)) {
-				assertThat(retry).isEqualTo(maxRetries + 1);
+				boolean deliveryExhausted = retry == maxRetries + 1;
+				boolean leaseExhausted = recoveries == recoveryLimit;
+				assertThat(deliveryExhausted ^ leaseExhausted).as("single DEAD reason for %s", eid).isTrue();
+				if (leaseExhausted) {
+					assertThat(row.get("last_error")).isEqualTo("lease recoveries exhausted");
+				} else {
+					assertThat(row.get("last_error")).isIn("pub-fail", "stale-late-dead", "exhausted");
+				}
+			} else {
+				assertThat(retry).isLessThanOrEqualTo(maxRetries);
+				assertThat(recoveries).isLessThan(recoveryLimit);
 			}
 		}
 		for (String eid : eventIds) {

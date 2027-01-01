@@ -28,21 +28,22 @@ import java.lang.reflect.Method;
 import java.time.Duration;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Future;
 
 /**
- * 让 {@link DistributedLock} 生效：算出锁名，拿到锁再执行方法，执行完（包括抛异常）释放。
+ * 让 {@link DistributedLock} 生效：只允许同步方法，退出时默认等外层事务完成后释放。
  *
- * <p>顺序定在 {@link #ORDER}：比事务（默认排在最里层）靠外，所以是先拿锁再开事务、事务提交以后才放锁；
- * 又比大多数切面靠里，权限校验、防重复提交这些会先执行，被它们拦下的请求不会占锁。
- * 自己的切面要排在锁的外面或里面，参照这个常量定顺序。
+ * <p>顺序为 {@link #ORDER}，位于读写分离、分布式事务和默认的 {@code @Transactional} 拦截器之外。
+ * 同一次代理调用先拿锁，再开事务，提交或回滚完成后才释放锁。需要先执行的切面应使用更小的顺序值。
  */
 @Aspect
 @Order(DistributedLockAspect.ORDER)
 public class DistributedLockAspect {
 
 	/** 切面顺序：数字越小越靠外 */
-	public static final int ORDER = Ordered.LOWEST_PRECEDENCE - 1000;
+	public static final int ORDER = Ordered.HIGHEST_PRECEDENCE + 50;
 
 	private static final Logger log = LoggerFactory.getLogger(DistributedLockAspect.class);
 
@@ -76,6 +77,9 @@ public class DistributedLockAspect {
 		Method method = targetMethod(joinPoint);
 		boolean skipOnFail = lock.onFail() == LockFailAction.SKIP;
 		Class<?> returnType = method.getReturnType();
+		if (isAsync(returnType)) {
+			throw unsupportedReturnType(method);
+		}
 		if (skipOnFail && returnType.isPrimitive() && returnType != void.class) {
 			// 每次调用都报，不等到真的抢不到锁那一次才暴露
 			throw new IllegalStateException(method + " 的返回值是基本类型 " + returnType
@@ -95,9 +99,53 @@ public class DistributedLockAspect {
 			throw new LockFailedException(key,
 				lock.message().isEmpty() ? LockTemplate.DEFAULT_FAIL_MESSAGE : lock.message());
 		}
-		try (LockHandle held = handle.get()) {
-			return joinPoint.proceed();
+		LockHandle acquired = handle.get();
+		if (!acquired.isHeld()) {
+			acquired.close();
+			if (skipOnFail) {
+				log.debug("锁 {} 在进入方法前已失效，跳过 {}", key, method);
+				return null;
+			}
+			throw new LockFailedException(key,
+				lock.message().isEmpty() ? LockTemplate.DEFAULT_FAIL_MESSAGE : lock.message());
 		}
+		try {
+			Object result = joinPoint.proceed();
+			if (result != null && isAsync(result.getClass())) {
+				throw unsupportedReturnType(method);
+			}
+			return result;
+		} finally {
+			if (lock.releaseAfterTransaction() && lockTemplate.isTransactionActive()) {
+				lockTemplate.releaseAfterTransaction(acquired);
+			} else {
+				acquired.close();
+			}
+		}
+	}
+
+	private static IllegalStateException unsupportedReturnType(Method method) {
+		return new IllegalStateException("@DistributedLock 仅支持同步方法，不能返回 CompletionStage、Future 或 Publisher: "
+			+ method);
+	}
+
+	private static boolean isAsync(Class<?> type) {
+		return CompletionStage.class.isAssignableFrom(type) || Future.class.isAssignableFrom(type) || isPublisher(type);
+	}
+
+	// 按名称遍历完整继承层次，不要求应用引入 Reactive Streams。
+	private static boolean isPublisher(Class<?> type) {
+		for (Class<?> current = type; current != null; current = current.getSuperclass()) {
+			if ("org.reactivestreams.Publisher".equals(current.getName())) {
+				return true;
+			}
+			for (Class<?> contract : current.getInterfaces()) {
+				if (isPublisher(contract)) {
+					return true;
+				}
+			}
+		}
+		return false;
 	}
 
 	private String lockKey(ProceedingJoinPoint joinPoint, Method method, DistributedLock lock) {

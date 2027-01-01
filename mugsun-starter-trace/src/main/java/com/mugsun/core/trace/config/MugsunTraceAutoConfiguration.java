@@ -18,6 +18,7 @@ import io.opentelemetry.sdk.trace.SdkTracerProvider;
 import io.opentelemetry.sdk.trace.SpanProcessor;
 import io.opentelemetry.sdk.trace.export.BatchSpanProcessor;
 import io.opentelemetry.sdk.trace.samplers.Sampler;
+import jakarta.servlet.DispatcherType;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
@@ -25,11 +26,13 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
 
 import java.time.Duration;
+import java.util.EnumSet;
 
 /**
  * 链路追踪自动装配（默认开启，{@code mugsun.trace.enabled=false} 关闭）：
@@ -69,7 +72,8 @@ public class MugsunTraceAutoConfiguration {
 	/** 只在 Servlet 应用里才有的入站过滤器 */
 	@Configuration(proxyBeanMethods = false)
 	@ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
-	@ConditionalOnClass(name = "org.springframework.web.filter.OncePerRequestFilter")
+	@ConditionalOnClass(name = {"org.springframework.web.filter.OncePerRequestFilter", "jakarta.servlet.Filter",
+		"org.springframework.boot.web.servlet.FilterRegistrationBean"})
 	static class ServletTraceConfiguration {
 
 		@Bean
@@ -77,6 +81,16 @@ public class MugsunTraceAutoConfiguration {
 		TraceServletFilter mugsunTraceServletFilter(TraceResolver resolver,
 				ObjectProvider<ObservationRegistry> registries) {
 			return new TraceServletFilter(resolver, registries);
+		}
+
+		@Bean
+		@ConditionalOnMissingBean(name = "mugsunTraceServletFilterRegistration")
+		FilterRegistrationBean<TraceServletFilter> mugsunTraceServletFilterRegistration(TraceServletFilter filter) {
+			var registration = new FilterRegistrationBean<>(filter);
+			registration.setOrder(TraceServletFilter.ORDER);
+			registration.setAsyncSupported(true);
+			registration.setDispatcherTypes(EnumSet.of(DispatcherType.REQUEST, DispatcherType.ASYNC, DispatcherType.ERROR));
+			return registration;
 		}
 	}
 

@@ -87,6 +87,44 @@ class SafeNumberModuleTest {
 	}
 
 	@Test
+	@DisplayName("BigInteger 超出 64 位时仍按字符串输出，不被 longValue 截断")
+	void hugeBigIntegerDoesNotTruncate() {
+		Payload p = new Payload();
+		p.big = BigInteger.ONE.shiftLeft(64).add(BigInteger.ONE);
+		assertThat(json(p)).contains("\"big\":\"18446744073709551617\"");
+
+		p.big = BigInteger.ONE.shiftLeft(64).add(BigInteger.ONE).negate();
+		assertThat(json(p)).contains("\"big\":\"-18446744073709551617\"");
+	}
+
+	@Test
+	@DisplayName("BigInteger 的 64 位边界与安全范围分别正确处理")
+	void bigIntegerBoundaries() {
+		Payload p = new Payload();
+		p.id = 1L << 53;
+		p.big = BigInteger.valueOf(1L << 53);
+		String positiveBoundary = json(p);
+		assertThat(positiveBoundary).contains("\"id\":9007199254740992");
+		assertThat(positiveBoundary).contains("\"big\":9007199254740992");
+
+		p.id = -(1L << 53);
+		p.big = BigInteger.valueOf(-(1L << 53));
+		String negativeBoundary = json(p);
+		assertThat(negativeBoundary).contains("\"id\":-9007199254740992");
+		assertThat(negativeBoundary).contains("\"big\":-9007199254740992");
+
+		p.big = BigInteger.ONE.shiftLeft(63);
+		assertThat(json(p)).contains("\"big\":\"9223372036854775808\"");
+		p.big = BigInteger.ONE.shiftLeft(63).negate().subtract(BigInteger.ONE);
+		assertThat(json(p)).contains("\"big\":\"-9223372036854775809\"");
+
+		p.big = BigInteger.valueOf(9007199254740991L);
+		assertThat(json(p)).contains("\"big\":9007199254740991");
+		p.big = BigInteger.valueOf(-9007199254740991L);
+		assertThat(json(p)).contains("\"big\":-9007199254740991");
+	}
+
+	@Test
 	@DisplayName("Integer 字段不受影响（状态码仍为数字）")
 	void integerUntouched() {
 		Payload p = new Payload();

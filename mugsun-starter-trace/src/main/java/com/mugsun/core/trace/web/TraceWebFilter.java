@@ -23,7 +23,7 @@ import java.util.function.Supplier;
 /**
  * WebFlux 栈链路追踪过滤器：
  * 解析规则与 Servlet 栈一致（{@code X-Trace-Id} → {@code traceparent} → 生成新号），结果存放于
- * exchange 属性、Reactor Context（异步链路权威来源）以及尽力而为的 MDC（订阅时写入、结束时恢复）。
+ * exchange 属性、Reactor Context（异步链路权威来源）以及尽力而为的 MDC（同步订阅调用返回时恢复）。
  *
  * <p>往下游请求同时写入 {@code X-Trace-Id} 与 {@code traceparent}（以本段 span 作为父 span）；
  * 响应头 {@code X-Trace-Id} 在响应提交前以 {@code set} 写入单份，避免覆盖后出现重复头或影响 WebSocket 握手。
@@ -94,24 +94,27 @@ public class TraceWebFilter implements WebFilter, Ordered {
 				.build();
 			effective = exchange.mutate().request(request).build();
 		}
+		ServerWebExchange downstreamExchange = effective;
 
-		Observation observation = TraceObservations.start(
-			registrySupplier.get(), TraceObservations.SERVER_OBSERVATION_NAME, segment);
-		MdcScope mdcScope = segment.applyToMdc();
-		Observation.Scope scope = observation.openScope();
-		Mono<Void> downstream = chain.filter(effective)
-			.contextWrite(context -> context
-				.put(TraceSegment.class, segment)
-				.put(ATTRIBUTE, segment.traceId()))
-			.doOnError(observation::error)
-			.doFinally(signal -> {
-				// doFinally 可能在别的线程触发：关闭方按自己线程的 MDC 处理，恢复到进入前的干净状态
-				//（响应式跨线程的精确传播以 Reactor Context 为准，这里是尽力清理，避免线程复用串号）
-				scope.close();
-				mdcScope.close();
-				observation.stop();
-			});
-		return downstream;
+		return Mono.defer(() -> {
+			Observation observation = TraceObservations.start(
+				registrySupplier.get(), TraceObservations.SERVER_OBSERVATION_NAME, segment);
+			Mono<Void> downstream = Mono.defer(() -> chain.filter(downstreamExchange))
+				.contextWrite(context -> context
+					.put(TraceSegment.class, segment)
+					.put(ATTRIBUTE, segment.traceId()));
+			// 透传订阅者以保留 Reactor Context 和取消信号。线程作用域仅覆盖同步调用栈。
+			return Mono.<Void>fromDirect(subscriber ->
+					withScopes(segment, observation, () -> downstream.subscribe(subscriber)))
+				.doOnError(error -> withScopes(segment, observation, () -> observation.error(error)))
+				.doFinally(signal -> observation.stop());
+		});
+	}
+
+	private static void withScopes(TraceSegment segment, Observation observation, Runnable action) {
+		try (MdcScope ignoredMdc = segment.applyToMdc(); Observation.Scope ignoredObservation = observation.openScope()) {
+			action.run();
+		}
 	}
 
 	/** 从 exchange 里取整段上下文；还没分配时返回 {@code null} */

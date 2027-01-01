@@ -1,7 +1,5 @@
 package com.mugsun.core.tx.outbox;
 
-import org.springframework.transaction.support.TransactionSynchronizationManager;
-
 import java.time.Clock;
 import java.util.Objects;
 
@@ -27,21 +25,24 @@ public class IdempotentConsumerGuard {
 
 	/** 首次收到事件时执行 {@code action} 并返回 {@code true}；重复事件直接跳过并返回 {@code false}。必须在业务事务内调用 */
 	public boolean runOnce(String consumerGroup, String eventId, Runnable action) {
-		if (consumerGroup == null || consumerGroup.isBlank()) {
-			throw new IllegalArgumentException("consumerGroup must not be blank");
-		}
-		if (eventId == null || eventId.isBlank()) {
-			throw new IllegalArgumentException("eventId must not be blank");
-		}
+		validateIdentifiers(consumerGroup, eventId);
 		Objects.requireNonNull(action, "action must not be null");
-		if (!TransactionSynchronizationManager.isActualTransactionActive()) {
-			throw new IllegalStateException(
-				"幂等消费必须在业务数据库事务内调用（去重登记需与业务同事务回滚；无事务时业务失败会把消息误吞）");
-		}
-		if (!store.tryMarkProcessed(consumerGroup, eventId, clock.instant())) {
+		boolean inserted = OutboxTransaction.write(store instanceof JdbcProcessedEventStore jdbc ? jdbc.dataSource() : null,
+			"幂等消费必须在业务数据库事务内调用，去重登记须与业务同事务回滚",
+			() -> store.tryMarkProcessed(consumerGroup, eventId, clock.instant()));
+		if (!inserted) {
 			return false;
 		}
 		action.run();
 		return true;
+	}
+
+	static void validateIdentifiers(String consumerGroup, String eventId) {
+		if (consumerGroup == null || consumerGroup.isBlank() || consumerGroup.length() > 64) {
+			throw new IllegalArgumentException("consumerGroup must not be blank or longer than 64 characters");
+		}
+		if (eventId == null || eventId.isBlank() || eventId.length() > 64) {
+			throw new IllegalArgumentException("eventId must not be blank or longer than 64 characters");
+		}
 	}
 }

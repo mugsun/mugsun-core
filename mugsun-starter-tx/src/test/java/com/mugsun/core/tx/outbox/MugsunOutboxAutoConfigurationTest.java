@@ -5,6 +5,8 @@ import com.mugsun.core.mq.message.MqMessage;
 import com.mugsun.core.mq.template.MqTemplate;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
@@ -13,12 +15,26 @@ import org.springframework.boot.jdbc.autoconfigure.JdbcTemplateAutoConfiguration
 import org.springframework.boot.test.context.FilteredClassLoader;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.PreparedStatementSetter;
+import org.springframework.jdbc.core.RowMapper;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.DefaultTransactionStatus;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import javax.sql.DataSource;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -41,6 +57,66 @@ class MugsunOutboxAutoConfigurationTest {
 			"mugsun.tx.outbox.enabled=true",
 			"mugsun.tx.outbox.poll-interval-ms=60000"
 		);
+
+	@ParameterizedTest
+	@ValueSource(strings = {"none", "matching", "other", "nonJdbc"})
+	void scheduledClaimLocksAndCommitsBeforePublish(String manager) throws Exception {
+		var source = new DriverManagerDataSource("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=PostgreSQL");
+		AtomicReference<String> claimSql = new AtomicReference<>();
+		AtomicBoolean committed = new AtomicBoolean();
+		AtomicBoolean usedManager = new AtomicBoolean();
+		CompletableFuture<Boolean> published = new CompletableFuture<>();
+		JdbcTemplate jdbc = new JdbcTemplate(source) {
+			@Override
+			public <T> List<T> query(String sql, PreparedStatementSetter setter, RowMapper<T> mapper) {
+				claimSql.set(sql);
+				if (TransactionSynchronizationManager.isActualTransactionActive()
+					&& TransactionSynchronizationManager.hasResource(source)) {
+					TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+						@Override
+						public void afterCommit() {
+							committed.set(true);
+						}
+					});
+				}
+				return super.query(sql, setter, mapper);
+			}
+		};
+		var runner = new ApplicationContextRunner()
+			.withConfiguration(AutoConfigurations.of(MugsunOutboxAutoConfiguration.class))
+			.withPropertyValues("mugsun.tx.outbox.enabled=true", "mugsun.tx.outbox.batch-size=1",
+				"mugsun.tx.outbox.poll-interval-ms=60000")
+			.withBean(JdbcTemplate.class, () -> jdbc)
+			.withBean(OutboxPublisher.class, () -> event -> published.complete(committed.get()
+				&& !TransactionSynchronizationManager.isActualTransactionActive()
+				&& !TransactionSynchronizationManager.hasResource(source)
+				&& "PROCESSING".equals(jdbc.queryForObject("SELECT status FROM sys_tx_outbox", String.class))));
+		if ("nonJdbc".equals(manager)) {
+			runner = runner.withBean(PlatformTransactionManager.class, () -> mock(PlatformTransactionManager.class));
+		} else if (!"none".equals(manager)) {
+			var managed = "matching".equals(manager) ? source : new DriverManagerDataSource("jdbc:h2:mem:other");
+			runner = runner.withBean(DataSourceTransactionManager.class, () -> new DataSourceTransactionManager(managed) {
+				@Override
+				protected void doCommit(DefaultTransactionStatus status) {
+					super.doCommit(status);
+					usedManager.set(true);
+				}
+			});
+		}
+		try (var keepAlive = source.getConnection()) {
+			runner.run(ctx -> {
+				var store = (JdbcOutboxStore) ctx.getBean(OutboxStore.class);
+				jdbc.execute(store.createTableDdl());
+				// H2 PostgreSQL 模式可以执行锁定 SQL，元数据仍自报 H2。
+				ReflectionTestUtils.setField(store, "schema", new OutboxSchema(JdbcDialect.POSTGRES, true, true, false));
+				ctx.getBean(OutboxTemplate.class).enqueueWithoutTransaction("t", "", "", "v1");
+				boolean committedBeforePublish = published.get(10, TimeUnit.SECONDS);
+				assertThat(claimSql.get()).endsWith("LIMIT 1 FOR UPDATE SKIP LOCKED");
+				assertThat(committedBeforePublish).isTrue();
+				assertThat(usedManager.get()).isEqualTo("matching".equals(manager));
+			});
+		}
+	}
 
 	@Test
 	@DisplayName("已登记在 AutoConfiguration.imports 中")

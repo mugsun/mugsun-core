@@ -8,9 +8,13 @@ import com.mugsun.core.lock.config.MugsunLockAutoConfiguration;
 import com.mugsun.core.lock.exception.LockFailedException;
 import com.mugsun.core.lock.template.LockHandle;
 import com.mugsun.core.lock.template.LockTemplate;
+import net.bytebuddy.ByteBuddy;
+import net.bytebuddy.dynamic.TargetType;
+import net.bytebuddy.dynamic.loading.ClassLoadingStrategy;
 import org.aspectj.lang.ProceedingJoinPoint;
 import org.aspectj.lang.annotation.Around;
 import org.aspectj.lang.annotation.Aspect;
+import org.aspectj.lang.reflect.MethodSignature;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -25,6 +29,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.Future;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
@@ -35,6 +42,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowable;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 @DisplayName("加锁注解")
 class DistributedLockAspectTest {
@@ -184,6 +193,73 @@ class DistributedLockAspectTest {
 	}
 
 	@Test
+	void rejectsDeclaredAsyncTypesBeforeAcquisitionAndClosesOnOpaqueResult() {
+		runner.run(context -> {
+			var service = context.getBean(OrderService.class);
+			var client = context.getBean(RecordingLockClient.class);
+			assertThatThrownBy(service::future).isInstanceOf(IllegalStateException.class)
+				.hasMessageContaining("CompletionStage");
+			assertThatThrownBy(service::stage).isInstanceOf(IllegalStateException.class)
+				.hasMessageContaining("CompletionStage");
+			assertThatThrownBy(service::declaredFuture).isInstanceOf(IllegalStateException.class)
+				.hasMessageContaining("Future");
+			assertThatThrownBy(() -> service.bounded(new CompletableFuture<>()))
+				.isInstanceOf(IllegalStateException.class).hasMessageContaining("Future");
+			assertThat(client.attempts).hasValue(0);
+			assertThat(client.keys).isEmpty();
+			assertThat(service.calls()).isZero();
+
+			assertThatThrownBy(() -> service.opaque(new CompletableFuture<>()))
+				.isInstanceOf(IllegalStateException.class).hasMessageContaining("CompletionStage");
+			assertThat(client.attempts).hasValue(1);
+			assertThat(client.keys).hasSize(1);
+			assertThat(client.held).isEmpty();
+			assertThat(service.opaque("v1")).isEqualTo("v1");
+			assertThatThrownBy(() -> service.synchronous(new AsyncValue()))
+				.isInstanceOf(IllegalStateException.class).hasMessageContaining("CompletionStage");
+			assertThatThrownBy(() -> service.synchronous(new java.util.concurrent.FutureTask<>(() -> "v1")))
+				.isInstanceOf(IllegalStateException.class).hasMessageContaining("Future");
+			assertThat(client.held).isEmpty();
+		});
+	}
+
+	@Test
+	void rejectsPublisherStubWithoutLinkingReactiveStreams() throws Exception {
+		// 独立类加载器中的同名接口，不覆盖应用或其他测试使用的 Reactive Streams 类。
+		Class<?> publisher = new ByteBuddy().makeInterface().name("org.reactivestreams.Publisher")
+			.defineMethod("publish", TargetType.class, java.lang.reflect.Modifier.PUBLIC).withoutCode()
+			.make().load(getClass().getClassLoader(), ClassLoadingStrategy.Default.CHILD_FIRST).getLoaded();
+		var point = mock(ProceedingJoinPoint.class);
+		var signature = mock(MethodSignature.class);
+		when(point.getSignature()).thenReturn(signature);
+		when(signature.getMethod()).thenReturn(publisher.getMethod("publish"));
+		var annotation = OrderService.class.getMethod("future").getAnnotation(DistributedLock.class);
+		var client = new RecordingLockClient();
+		var template = new LockTemplate(client);
+		try {
+			var aspect = new DistributedLockAspect(template);
+			assertThatThrownBy(() -> aspect.around(point, annotation))
+				.isInstanceOf(IllegalStateException.class).hasMessageContaining("Publisher");
+			assertThat(client.attempts).hasValue(0);
+			assertThat(client.keys).isEmpty();
+			Object proxy = java.lang.reflect.Proxy.newProxyInstance(publisher.getClassLoader(),
+				new Class<?>[] {publisher, Runnable.class}, (target, method, args) -> null);
+			runner.run(context -> {
+				var service = context.getBean(OrderService.class);
+				assertThatThrownBy(() -> service.opaque(proxy)).isInstanceOf(IllegalStateException.class)
+					.hasMessageContaining("Publisher");
+				assertThatThrownBy(() -> service.synchronous((Runnable) proxy))
+					.isInstanceOf(IllegalStateException.class).hasMessageContaining("Publisher");
+				var runtimeClient = context.getBean(RecordingLockClient.class);
+				assertThat(runtimeClient.attempts).hasValue(2);
+				assertThat(runtimeClient.held).isEmpty();
+			});
+		} finally {
+			template.destroy();
+		}
+	}
+
+	@Test
 	@DisplayName("方法抛异常：异常原样抛出，锁照样释放")
 	void releasesOnException() {
 		runner.run(context -> {
@@ -330,6 +406,45 @@ class DistributedLockAspectTest {
 		public void boom() {
 			throw new IllegalStateException("业务出错");
 		}
+
+		@DistributedLock
+		public CompletableFuture<String> future() {
+			calls.incrementAndGet();
+			return CompletableFuture.completedFuture("v1");
+		}
+
+		@DistributedLock
+		public CompletionStage<String> stage() {
+			return future();
+		}
+
+		@DistributedLock
+		public Future<String> declaredFuture() {
+			return future();
+		}
+
+		@DistributedLock
+		public <T extends Future<?>> T bounded(T future) {
+			calls.incrementAndGet();
+			return future;
+		}
+
+		@DistributedLock
+		public Runnable synchronous(Runnable value) {
+			return value;
+		}
+
+		@DistributedLock
+		public Object opaque(Object value) {
+			return value;
+		}
+	}
+
+	static final class AsyncValue extends CompletableFuture<String> implements Runnable {
+		@Override
+		public void run() {
+			complete("v1");
+		}
 	}
 
 	record RefundRequest(String reason) {
@@ -368,6 +483,8 @@ class DistributedLockAspectTest {
 	/** 记下每次抢到的锁名和租期，以及现在还占着哪些锁 */
 	static class RecordingLockClient implements LockClient {
 
+		final AtomicInteger attempts = new AtomicInteger();
+
 		final List<String> keys = new CopyOnWriteArrayList<>();
 
 		final List<Duration> ttls = new CopyOnWriteArrayList<>();
@@ -378,6 +495,7 @@ class DistributedLockAspectTest {
 
 		@Override
 		public boolean tryAcquire(String key, String token, Duration ttl) {
+			attempts.incrementAndGet();
 			if (!delegate.tryAcquire(key, token, ttl)) {
 				return false;
 			}

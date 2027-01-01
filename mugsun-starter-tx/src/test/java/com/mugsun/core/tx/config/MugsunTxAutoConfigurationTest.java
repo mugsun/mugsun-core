@@ -6,6 +6,7 @@ import com.mugsun.core.tx.coordinator.LocalTxCoordinator;
 import com.mugsun.core.tx.coordinator.TxAction;
 import com.mugsun.core.tx.coordinator.TxCoordinator;
 import com.mugsun.core.tx.coordinator.TxSpec;
+import com.mugsun.core.tx.hook.TransactionHooks;
 import com.mugsun.core.tx.template.TxTemplate;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
@@ -29,7 +30,19 @@ class MugsunTxAutoConfigurationTest {
 		runner.run(context -> {
 			assertThat(context).doesNotHaveBean(TxTemplate.class);
 			assertThat(context).doesNotHaveBean(TxCoordinator.class);
+			assertThat(context).doesNotHaveBean(TransactionHooks.class);
 		});
+	}
+
+	@Test
+	void customHooksTakePrecedence() {
+		TransactionHooks hooks = new TransactionHooks();
+		runner.withPropertyValues("mugsun.tx.enabled=true", "mugsun.tx.mode=local")
+			.withBean(TransactionHooks.class, () -> hooks)
+			.run(context -> {
+				assertThat(context).hasSingleBean(TransactionHooks.class);
+				assertThat(context.getBean(TransactionHooks.class)).isSameAs(hooks);
+			});
 	}
 
 	@Test
@@ -38,6 +51,7 @@ class MugsunTxAutoConfigurationTest {
 			.withUserConfiguration(TxServiceConfig.class)
 			.run(context -> {
 				assertThat(context).hasSingleBean(LocalTxCoordinator.class);
+				assertThat(context).hasSingleBean(TransactionHooks.class);
 				DemoTxService service = context.getBean(DemoTxService.class);
 
 				String seenXid = service.runInTx();

@@ -16,15 +16,20 @@ import org.springframework.boot.test.context.FilteredClassLoader;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.OverridingClassLoader;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.util.ClassUtils;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 
 @DisplayName("锁的自动装配")
@@ -32,6 +37,60 @@ class MugsunLockAutoConfigurationTest {
 
 	private final ApplicationContextRunner runner = new ApplicationContextRunner()
 		.withConfiguration(AutoConfigurations.of(AopAutoConfiguration.class, MugsunLockAutoConfiguration.class));
+
+	@Test
+	void runsWithoutSpringTx() {
+		runner.withClassLoader(new FilteredClassLoader("org.springframework.transaction"))
+			.withPropertyValues("mugsun.lock.type=local")
+			.run(context -> {
+				assertThat(context).hasNotFailed().hasSingleBean(LockTemplate.class);
+				assertThat(ClassUtils.isPresent(TransactionSynchronizationManager.class.getName(),
+					ClassUtils.getDefaultClassLoader())).isFalse();
+				LockTemplate template = context.getBean(LockTemplate.class);
+				// 父加载器仍持有活跃事务。若错误地走事务桥，句柄会延迟关闭。
+				TransactionSynchronizationManager.initSynchronization();
+				TransactionSynchronizationManager.setActualTransactionActive(true);
+				try {
+					LockHandle handle = template.tryLock("k").orElseThrow();
+					template.releaseAfterTransaction(handle);
+					assertThat(handle.isHeld()).isFalse();
+					String result = template.executeAfterCommit("k", Duration.ZERO, () -> "v1");
+					assertThat(result).isEqualTo("v1");
+					assertThat(TransactionSynchronizationManager.getSynchronizations()).isEmpty();
+				} finally {
+					TransactionSynchronizationManager.clear();
+				}
+			});
+	}
+
+	@Test
+	void templateLoadedWithoutSpringTxClosesHandlesImmediately() throws Exception {
+		// 模板及包内实现使用同一隔离加载器，公开的句柄接口仍与调用方共享。
+		try (var filtered = new FilteredClassLoader("org.springframework.transaction")) {
+			ClassLoader isolated = new OverridingClassLoader(filtered) {
+				@Override
+				protected boolean isEligibleForOverriding(String name) {
+					return name.startsWith(LockTemplate.class.getPackageName() + ".")
+						&& !name.equals(LockHandle.class.getName());
+				}
+			};
+			assertThatThrownBy(() -> isolated.loadClass("org.springframework.transaction.support.TransactionSynchronizationManager"))
+				.isInstanceOf(ClassNotFoundException.class);
+			Class<?> type = isolated.loadClass(LockTemplate.class.getName());
+			assertThat(type.getClassLoader()).isSameAs(isolated);
+			Object template = type.getConstructor(LockClient.class).newInstance(new LocalLockClient());
+			try {
+				assertThat(type.getMethod("isTransactionActive").invoke(template)).isEqualTo(false);
+				Optional<?> result = (Optional<?>) type.getMethod("tryLock", String.class).invoke(template, "k");
+				LockHandle handle = (LockHandle) result.orElseThrow();
+				assertThat(handle.isHeld()).isTrue();
+				type.getMethod("releaseAfterTransaction", LockHandle.class).invoke(template, handle);
+				assertThat(handle.isHeld()).isFalse();
+			} finally {
+				type.getMethod("destroy").invoke(template);
+			}
+		}
+	}
 
 	@Test
 	@DisplayName("已经登记在自动配置清单里，引入模块就生效")

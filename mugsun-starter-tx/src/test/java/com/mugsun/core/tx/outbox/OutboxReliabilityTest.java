@@ -195,7 +195,7 @@ class OutboxReliabilityTest {
 
 	@Test
 	void nanosecondInstantTruncatesToMicrosSoImmediateReclaimNeverMisses() {
-		// Linux JDK 21 Instant.now() 可产生 9 位纳秒（>=500ns），写入 TIMESTAMP(6) 不能进位导致立即认领落空
+		// Linux JDK 25 Instant.now() 可产生 9 位纳秒（>=500ns），写入 TIMESTAMP(6) 不能进位导致立即认领落空
 		Instant nanoNow = Instant.parse("2026-01-01T00:00:01.123456999Z");
 		insert("nano-1");
 		assertThat(store.claimBatch("w1", 1, nanoNow, "tok-a")).extracting(OutboxEvent::id).containsExactly("nano-1");

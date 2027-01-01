@@ -6,6 +6,19 @@
 
 ## [Unreleased]
 
+## [2.0.0] - 2027-01-01
+
+全仓编译与运行基线正式升级至 JDK 25 LTS（与 `mugsun-boot`、`mugsun-cloud`、
+`mugsun-start` 全生态统一 JDK 25 + Spring Boot 4.1.4 + Jackson 3），
+公开 API 与 `1.2.0` 源码完全兼容。
+
+### 变更
+
+- 破坏性变更：最低编译与运行要求由 JDK 21 升级至 JDK 25 LTS（classfile 69）；
+  JDK 21 项目请继续锁定 `1.2.0`
+- 全仓 19 个模块及 `mugsun-bom` 版本升至 `2.0.0`
+- CI、Maven Central 发布流水线与 `-Prelease` Javadoc 门禁全面切换至 JDK 25
+
 ## [1.2.0] - 2027-01-01
 
 基于 JDK 21、Spring Boot 4.1.4 与 Jackson 3 的生产可靠性增强版本，新增有界本地缓存

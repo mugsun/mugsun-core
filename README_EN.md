@@ -9,14 +9,14 @@
 
   <h1>mugsun-core</h1>
 
-  <p><strong>Zero-intrusion shared kernel for JDK 21 + Spring Boot 4 + Jackson 3: 1 BOM, 1 zero-Spring core library, and 17 modular starters on Maven Central.</strong></p>
+  <p><strong>Zero-intrusion shared kernel for JDK 25 + Spring Boot 4 + Jackson 3: 1 BOM, 1 zero-Spring core library, and 17 modular starters on Maven Central.</strong></p>
 
   <p>
     <a href="https://central.sonatype.com/artifact/com.mugsun/mugsun-bom"><img src="https://img.shields.io/maven-central/v/com.mugsun/mugsun-bom?style=flat-square&logo=apachemaven&logoColor=white&label=Maven%20Central&color=1d84ff" alt="Maven Central" /></a>
     <a href="https://github.com/mugsun/mugsun-core/releases/latest"><img src="https://img.shields.io/github/v/release/mugsun/mugsun-core?style=flat-square&color=1d84ff" alt="Release" /></a>
     <a href="https://github.com/mugsun/mugsun-core/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/mugsun/mugsun-core/ci.yml?branch=main&style=flat-square&label=CI" alt="CI" /></a>
     <a href="https://github.com/mugsun/mugsun-core/actions/workflows/repo-checks.yml"><img src="https://img.shields.io/github/actions/workflow/status/mugsun/mugsun-core/repo-checks.yml?branch=main&style=flat-square&label=Repo%20Checks" alt="Repo Checks" /></a>
-    <a href="./pom.xml"><img src="https://img.shields.io/badge/JDK-21%2B-ED8B00?style=flat-square&logo=openjdk&logoColor=white" alt="JDK 21+" /></a>
+    <a href="./pom.xml"><img src="https://img.shields.io/badge/JDK-25%2B-ED8B00?style=flat-square&logo=openjdk&logoColor=white" alt="JDK 25+" /></a>
     <a href="./LICENSE"><img src="https://img.shields.io/github/license/mugsun/mugsun-core?style=flat-square&color=2ea44f" alt="License: MIT" /></a>
   </p>
 
@@ -33,7 +33,7 @@
 
 ## 30-Second Quick Start
 
-> Requirements: JDK 21+ · Maven 3.9+ · Spring Boot 4.1.x. This is a shared library (not runnable standalone); see [mugsun-boot](https://github.com/mugsun/mugsun-boot) for the runnable backend.
+> Requirements: JDK 25+ · Maven 3.9+ · Spring Boot 4.1.x. This is a shared library (not runnable standalone); see [mugsun-boot](https://github.com/mugsun/mugsun-boot) for the runnable backend.
 
 **1. Import the BOM and add only the starters you need** (published on Maven Central, no local build required):
 
@@ -43,7 +43,7 @@
     <dependency>
       <groupId>com.mugsun</groupId>
       <artifactId>mugsun-bom</artifactId>
-      <version>1.2.0</version>
+      <version>2.0.0</version>
       <type>pom</type>
       <scope>import</scope>
     </dependency>
@@ -217,11 +217,11 @@ ExcelUtil.export(response, "books", "Sheet1", rows, BookRow.class);
 
 ## Engineering Guarantees & Stack Baseline
 
-- **Curated Stack Baseline (`1.1.0`)**: JDK `21` · Spring Boot `4.1.4` · Jackson 3 (`3.1.9`, primary) + Jackson 2 BOM (`2.21.9`, middleware) · Spring Cloud `2025.1.5` · Spring Cloud Alibaba `2025.1.0.0` · Nacos `3.2.4` · MyBatis-Flex `1.11.8` · Sa-Token `1.46.0` · Resilience4j `2.4.0` · jqwik `1.9.3`.
+- **Curated Stack Baseline (`2.0.0`)**: JDK `25` · Spring Boot `4.1.4` · Jackson 3 (`3.1.9`, primary) + Jackson 2 BOM (`2.21.9`, middleware) · Spring Cloud `2025.1.5` · Spring Cloud Alibaba `2025.1.0.0` · Nacos `3.2.4` · MyBatis-Flex `1.11.8` · Sa-Token `1.46.0` · Resilience4j `2.4.0` · jqwik `1.9.3`.
 - **Build-Time Maven Enforcer Guards**: Transitive dependency bans immediately fail the build if `spring-boot-jackson2*` auto-configuration (which would silently break Jackson 3 `SafeNumberModule` and `@MugsunView`) or legacy `bcprov-jdk15on` / `bcpkix-jdk15on` enter the dependency tree, while supply-chain CVE overrides are pinned ahead of upstream BOMs.
 - **570+ Unit & Property Tests**: Comprehensive JUnit 5 and jqwik property tests across all 18 code modules, backed by Testcontainers PostgreSQL 16 and Redis 7 integration harnesses.
 - **TLA+-Verified Outbox Invariants**: `mugsun-starter-tx` Transactional Outbox ([OutboxStateMachine.tla](./mugsun-starter-tx/src/test/resources/tla/OutboxStateMachine.tla)) is exhaustively model-checked with TLC for `NoLostEvent` and `AtMostOnceSideEffect` under concurrent workers, hard crashes, GC lease expiry, and duplicate deliveries.
-- **Strict Release & Security Gates (`-Prelease`)**: Enforces JDK 21 Javadoc `doclint=all,-missing` with `failOnWarnings=true`, plus CI `gitleaks` secret scanning and pinned workflow lint (`actionlint`).
+- **Strict Release & Security Gates (`-Prelease`)**: Enforces JDK 25 Javadoc `doclint=all,-missing` with `failOnWarnings=true`, plus CI `gitleaks` secret scanning and pinned workflow lint (`actionlint`).
 
 ## Mugsun Ecosystem
 
@@ -229,7 +229,7 @@ ExcelUtil.export(response, "books", "Sheet1", rows, BookRow.class);
 | --- | --- | --- |
 | [mugsun-boot](https://github.com/mugsun/mugsun-boot) | `v1.1.0` | Modular Spring Boot 4 backend (RBAC, multi-tenancy, workflow, analytics, GIS, AI, 6 SQL dialects) |
 | [mugsun-pc](https://github.com/mugsun/mugsun-pc) | `v1.1.0` | Vue 3.5 + Vite 7 + Element Plus admin console with dynamic permissions and light/dark themes |
-| **[mugsun-core](https://github.com/mugsun/mugsun-core)** | **`v1.1.0`** | **Maven Central foundation (BOM + zero-Spring core tool + 17 Spring Boot 4 starters)** |
+| **[mugsun-core](https://github.com/mugsun/mugsun-core)** | **`v2.0.0`** | **Maven Central foundation (BOM + zero-Spring core tool + 17 Spring Boot 4 starters)** |
 | [mugsun-track](https://github.com/mugsun/mugsun-track) | `v1.0.0` | Self-hosted browser analytics SDK (`@mugsun/track-web`: events, Web Vitals, errors & replay) |
 | [mugsun-uniappx-ui](https://github.com/mugsun/mugsun-uniappx-ui) | `v1.1.1` | Native uni-app x Vapor UI library for 5 platforms (151 components + 9 scene templates) |
 | [mugsun-docs](https://github.com/mugsun/mugsun-docs) | `v1.1.0` | Bilingual documentation site [mugsun.com](https://mugsun.com/en/) & `llms.txt` source |

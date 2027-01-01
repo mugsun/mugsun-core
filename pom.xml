@@ -13,7 +13,7 @@
 
 	<groupId>com.mugsun</groupId>
 	<artifactId>mugsun-core</artifactId>
-	<version>1.2.0</version>
+	<version>2.0.0</version>
 	<packaging>pom</packaging>
 	<name>mugsun-core</name>
 	<description>Mugsun platform shared kernel: BOM, core tools, and Spring Boot starters</description>
@@ -43,8 +43,8 @@
 	</scm>
 
 	<properties>
-		<java.version>21</java.version>
-		<mugsun.version>1.2.0</mugsun.version>
+		<java.version>25</java.version>
+		<mugsun.version>2.0.0</mugsun.version>
 		<!-- 两代 Jackson 统一收敛至 Spring Boot 4.1.4 同线版本（业务主管线走 Jackson 3，中间件保留 Jackson 2 库） -->
 		<jackson2.version>2.21.9</jackson2.version>
 		<jackson3.version>3.1.9</jackson3.version>
@@ -318,7 +318,7 @@
 						<artifactId>maven-javadoc-plugin</artifactId>
 						<version>${maven-javadoc-plugin.version}</version>
 						<configuration>
-							<!-- JDK 21: enforce HTML/syntax/reference/accessibility while allowing sparse getters -->
+							<!-- JDK 25: enforce HTML/syntax/reference/accessibility while allowing sparse getters -->
 							<doclint>all,-missing</doclint>
 							<failOnError>true</failOnError>
 							<failOnWarnings>true</failOnWarnings>

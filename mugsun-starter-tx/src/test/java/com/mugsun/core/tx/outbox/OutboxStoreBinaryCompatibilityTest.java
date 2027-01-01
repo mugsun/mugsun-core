@@ -91,7 +91,7 @@ class OutboxStoreBinaryCompatibilityTest {
 	}
 
 	private static void compile(JavaCompiler compiler, Path destination, String classpath, Path source) {
-		assertThat(compiler.run(null, null, null, "-proc:none", "--release", "21",
+		assertThat(compiler.run(null, null, null, "-proc:none", "--release", "25",
 			"-classpath", classpath, "-d", destination.toString(), source.toString())).isZero();
 	}
 

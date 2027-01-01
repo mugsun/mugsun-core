@@ -4,7 +4,7 @@
 
 ## 仓库是什么
 
-mugsun 的基础库：BOM 加核心工具与 17 个 Spring Boot Starter（共 19 个模块），发布到 Maven Central。当前版本 `1.1.0`（基于 Spring Boot 4.1.4 + Jackson 3 + JDK 21），[mugsun-boot](https://github.com/mugsun/mugsun-boot) 依赖本仓构件。下游需要使用本地未发布改动时，先在本仓执行 `mvn -B install` 安装到本地仓库。**业务代码不放这里**，放在 mugsun-boot。
+mugsun 的基础库：BOM 加核心工具与 17 个 Spring Boot Starter（共 19 个模块），发布到 Maven Central。当前版本 `2.0.0`（基于 Spring Boot 4.1.4 + Jackson 3 + JDK 25），[mugsun-boot](https://github.com/mugsun/mugsun-boot) 与 [mugsun-cloud](https://github.com/mugsun/mugsun-cloud) 依赖本仓构件。下游需要使用本地未发布改动时，先在本仓执行 `mvn -B install` 安装到本地仓库。**业务代码不放这里**，放在 mugsun-boot / mugsun-cloud。
 
 | 模块 | 包 | 内容 |
 | --- | --- | --- |

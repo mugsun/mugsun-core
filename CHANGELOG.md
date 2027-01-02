@@ -156,4 +156,8 @@ Starter `mugsun-starter-datasource`（共 19 个模块），并修复 Outbox 自
 - `mugsun-starter-holidays`：中国法定节假日与调休工作日历，支持配置与动态覆写
 - `mugsun-starter-test`：PostgreSQL 16 / Redis 7 惰性单例容器与集成测试基座
 
+[Unreleased]: https://github.com/mugsun/mugsun-core/compare/v2.0.0...main
+[2.0.0]: https://github.com/mugsun/mugsun-core/compare/v1.2.0...v2.0.0
+[1.2.0]: https://github.com/mugsun/mugsun-core/compare/v1.1.0...v1.2.0
+[1.1.0]: https://github.com/mugsun/mugsun-core/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/mugsun/mugsun-core/releases/tag/v1.0.0
